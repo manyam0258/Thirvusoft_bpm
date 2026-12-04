@@ -1,7 +1,6 @@
 import frappe
 import json
 from erpnext.accounts.doctype.payment_request.payment_request import get_gateway_details,get_amount
-from erpnext.accounts.party import get_party_account, get_party_bank_account
 from frappe import _
 from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
 from frappe.utils.pdf import get_pdf
@@ -16,6 +15,11 @@ from frappe.utils import (
 
 @frappe.whitelist()
 def trigger_bulk_message(list_of_docs,students,filters):
+	frappe.has_permission("Payment Request", "create", throw=True)
+	frappe.has_permission("Fees", "read", throw=True)
+	frappe.has_permission("Student", "read", throw=True)
+	if not isinstance(frappe.parse_json(list_of_docs), list) or not isinstance(frappe.parse_json(students), list):
+		frappe.throw(_("Invalid input"))
 	filters = json.loads(filters)
 	result = []
 	frappe.enqueue(create_list, list_of_docs = list_of_docs,result = result,filters=filters,students=students,queue="long")

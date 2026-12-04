@@ -31,6 +31,5 @@ def get_fee_structure(source_name, target_doc=None):
     )
 
     # Debugging log
-    frappe.msgprint(f"Fetched Fee Structure: {fee_request.as_json()}")
 
     return fee_request

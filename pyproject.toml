@@ -15,3 +15,17 @@ build-backend = "flit_core.buildapi"
 
 [tool.bench.frappe-dependencies]
 frappe = ">=15.0.0-dev,<16.0.0"
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+extend-exclude = ["thirvusoft_bpm/thirvusoft_bpm/code_backup"]
+
+[tool.ruff.lint]
+# Blocking gate: undefined names (real runtime NameErrors). Style rules are
+# added gradually as Phase 2 cleans the legacy modules.
+select = ["F821", "F823"]
+
+[tool.ruff.lint.per-file-ignores]
+# Dead chart code in the retired Fees report; removed with BILL-12.
+"thirvusoft_bpm/thirvusoft_bpm/report/accounts_receivable_for_fees/accounts_receivable_for_fees.py" = ["F821"]

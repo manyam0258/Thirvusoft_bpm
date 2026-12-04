@@ -2,9 +2,6 @@
 import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
-from frappe.utils.pdf import get_pdf
-from frappe.utils.file_manager import save_file
-from frappe.utils.background_jobs import enqueue
 
 from erpnext.accounts.doctype.payment_request.payment_request import (
     PaymentRequest,
@@ -163,7 +160,6 @@ class CustomPaymentRequest(PaymentRequest):
     def set_gateway_account(self):
         """Find and set Payment Gateway Account for the reference company's Payment Gateway Account"""
         reference_company = frappe.db.get_value(self.reference_doctype, self.reference_name, "company")
-        frappe.msgprint(_("Fetched Company from reference doc: {0}").format(reference_company))
 
         if not reference_company:
             frappe.throw(_("Company not found for {0}: {1}").format(self.reference_doctype, self.reference_name))
@@ -184,7 +180,6 @@ class CustomPaymentRequest(PaymentRequest):
         payment_account = payment_gateway_account_doc[0].payment_account
         message = payment_gateway_account_doc[0].message
 
-        frappe.msgprint(_("Selected Payment Gateway Account: {0}, Payment Account: {1}").format(payment_gateway_account, payment_account))
 
         # Assign to current doc
         self.company = reference_company
@@ -304,91 +299,6 @@ def get_advance_entries(doc,event):
 #         frappe.msgprint('Submission has been moved to Background.. Kindly check after some time..')
 #         submit = True
 #     frappe.enqueue(whatsapp_message, doc=doc, queue="long")
-def background_submit(doc, event):
-    frappe.msgprint("Submission has been moved to Background. Kindly check after some time.")
-    frappe.enqueue(whatsapp_message, doc=doc, queue="long")
-
-
-def whatsapp_message(doc):
-    if frappe.db.get_single_value('Whatsapp Settings','enable') == 1 and doc.reference_doctype == 'Fees' and doc.reference_name:
-        html = CustomPaymentRequest.get_message(doc)
-        v=(" ".join("".join(re.sub("\<[^>]*\>", "<br>",html ).split("<br>")).split(' ') ))
-        v = v.replace('click here to pay', f'click here to pay: {doc.payment_url}')
-        encoded_s = quote(v)
-
-        guardians=frappe.db.sql(""" select phone_number,guardian_name from `tabStudent Guardian` md where enable_whatsapp_message = 1 and parent='{0}'""".format(doc.party),as_dict=1)
-        instance_id =  frappe.db.get_single_value('Whatsapp Settings','instance_id')
-        access_token =  frappe.db.get_single_value('Whatsapp Settings','access_token')
-        company = frappe.get_value('Fees',doc.reference_name,'company')
-
-        for i in guardians:
-            def_message  = frappe.db.get_value('Payment Gateway Account',{'company':company,'is_default':1},'default_header_for_whatsapp_mail_message')
-            def_context = {
-                'doc':frappe.get_doc('Student',doc.party),
-                'guardian':i['guardian_name']
-            }
-                
-            html2 = frappe.render_template(def_message, def_context)
-            def_v =(" ".join("".join(re.sub("\<[^>]*\>", "<br>",html2 ).split("<br>")).split(' ') ))
-
-
-            fees_doc  = frappe.get_doc('Fees',doc.reference_name)
-            pdf_bytes = frappe.get_print(doc.reference_doctype, doc.reference_name, doc=fees_doc, print_format=doc.print_format)
-            pdf_name = doc.reference_name + '.pdf'
-            pdf_url = frappe.utils.file_manager.save_file(pdf_name, get_pdf(pdf_bytes), doc.doctype, doc.name)           
-            urls = f'https://{frappe.local.site}{pdf_url.file_url}'
-            try:
-                if urls and i["phone_number"]:
-                    mobile_number = i["phone_number"].replace("+", "")
-                    api_url = frappe.db.get_single_value('Whatsapp Settings','url')
-                    if not doc.bulk_transaction:
-                        url = f'{api_url}send.php?number=91{mobile_number}&type=media&message={def_v+encoded_s}&media_url={urls}&filename={pdf_name}&instance_id={instance_id}&access_token={access_token}'
-                    else:
-                        url = f'{api_url}send.php?number=91{mobile_number}&type=text&message={def_v+encoded_s}&instance_id={instance_id}&access_token={access_token}'
-                    payload={}
-                    headers = {}
-                    response = requests.request("GET", url, headers=headers, data=payload)
-                    #frappe.printerr(response.__dict__)
-                    log_doc = frappe.new_doc("Whatsapp Log")
-                    log_doc.update({
-                        "mobile_no": mobile_number,
-                        "status":"Success",
-                        "payload": f"{url}",
-                        "response" : response,
-                        "last_execution": frappe.utils.now()
-                    })
-                    log_doc.flags.ignore_permissions = True
-                    log_doc.flags.ignore_mandatory = True
-                    log_doc.reference_doctype = "Payment Request"
-                    log_doc.reference_name = doc.name
-                    log_doc.insert()
-                frappe.delete_doc('File',pdf_url.name,ignore_permissions=True)
-            except Exception as e:
-                if urls and i["phone_number"]:
-                    mobile_number = i["phone_number"].replace("+", "")
-                    api_url = frappe.db.get_single_value('Whatsapp Settings','url')
-                    if not doc.bulk_transaction:
-                        url = f'{api_url}send.php?number=91{mobile_number}&type=media&message={def_v+encoded_s}&media_url={urls}&filename={pdf_name}&instance_id={instance_id}&access_token={access_token}'
-                    else:
-                        url = f'{api_url}send.php?number=91{mobile_number}&type=text&message={def_v+encoded_s}&instance_id={instance_id}&access_token={access_token}'
-                    payload={}
-                    headers = {}
-                    log_doc = frappe.new_doc("Whatsapp Log")
-                    log_doc.update({
-                        "mobile_no": mobile_number,
-                        
-                        "status":"Failed",
-                        "payload": f"{url}",
-                        "response" : e,
-                        "last_execution": frappe.utils.now()
-                    })
-                    log_doc.flags.ignore_permissions = True
-                    log_doc.flags.ignore_mandatory = True
-                    log_doc.reference_doctype = "Payment Request"
-                    log_doc.reference_name = doc.name
-                    log_doc.insert()
-                frappe.delete_doc('File',pdf_url.name,ignore_permissions=True)
-
 # def custom_get_amount(ref_doc, payment_account=None):
 #     """get amount based on doctype"""
 #     dt = ref_doc.doctype
@@ -551,8 +461,36 @@ def custom_get_amount(ref_doc, payment_account=None):
 
 #     return pr.as_dict()                
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def custom_make_payment_request(**args):
+    """HTTP entry point (overrides core make_payment_request via hooks).
+
+    Applies the same guards as core ERPNext: allowed reference doctypes,
+    `dn` type check, create permission on Payment Request and read permission
+    on the reference document. Server-side callers use `make_payment_request_for`.
+    """
+    from erpnext.accounts.doctype.payment_request.payment_request import (
+        ALLOWED_DOCTYPES_FOR_PAYMENT_REQUEST,
+    )
+
+    args = frappe._dict(args or {})
+
+    if args.dt not in ALLOWED_DOCTYPES_FOR_PAYMENT_REQUEST:
+        frappe.throw(_("Payment Requests cannot be created against: {0}").format(frappe.bold(args.dt)))
+
+    if not args.dn or not isinstance(args.dn, str):
+        frappe.throw(_("Invalid parameter. 'dn' should be of type str"))
+
+    frappe.has_permission("Payment Request", "create", throw=True)
+    frappe.has_permission(args.dt, "read", args.dn, throw=True)
+
+    return make_payment_request_for(**args)
+
+
+def make_payment_request_for(**args):
+    """Create a Payment Request using the reference company's gateway account
+    and its net payable amount. Not whitelisted: callers must have already
+    checked permissions (HTTP wrapper above, or a permission-checked bulk job)."""
     from frappe.utils import flt
     from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
     from erpnext.accounts.doctype.payment_request.payment_request import get_party_bank_account

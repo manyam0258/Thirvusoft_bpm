@@ -1,11 +1,12 @@
 import frappe
-@frappe.whitelist()
+
+
 def update_student_table(name):
+    """Rebuild the TS Student Guardian list on a Guardian (internal; called from Student validate)."""
     if name:
         gd_doc = frappe.get_doc("Guardian",name)
         gd_doc.ts_students = []
         students = frappe.get_all("Student Guardian", filters={"guardian": gd_doc.name}, fields=["parent"])
-        frappe.db.sql('''delete from `tabTS Student Guardian` where parent= '{0}' '''.format(gd_doc.name))
         for student in students:
             gd_doc.append("ts_students",
                 {

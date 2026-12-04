@@ -1,16 +1,26 @@
 import frappe
 import json
+from frappe import _
 from frappe.utils import flt, cint, round_based_on_smallest_currency_fraction
 
 from erpnext.controllers.accounts_controller import (
     get_advance_journal_entries,
     get_advance_payment_entries_for_regional,
 )
-from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import custom_make_payment_request
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import make_payment_request_for
 
 @frappe.whitelist()
 def trigger_bulk_message(list_of_docs):
-    list_of_docs = json.loads(list_of_docs)
+    list_of_docs = frappe.parse_json(list_of_docs)
+    if not isinstance(list_of_docs, list):
+        frappe.throw(_("Invalid list of Sales Invoices"))
+
+    # The background job creates Payment Requests without per-call checks,
+    # so verify every permission here, as the requesting user.
+    frappe.has_permission("Payment Request", "create", throw=True)
+    for invoice in list_of_docs:
+        frappe.has_permission("Sales Invoice", "read", invoice, throw=True)
+
     frappe.enqueue(create_payment_request, list_of_docs=list_of_docs)
     frappe.msgprint("Payment Request Will Be Created in the Background Within 20 Minutes.")
 
@@ -133,7 +143,7 @@ def create_payment_request(list_of_docs=None):
         elif grand_total > 0 and not charges_applicable and invoice_doc.get("without_charges"):
             grand_total = invoice_doc.without_charges  # Restore original amount if charges are disabled
 
-        pr_doc = custom_make_payment_request(
+        pr_doc = make_payment_request_for(
             dt="Sales Invoice",
             dn=invoice_doc.name,
             party_type="Customer",
@@ -219,8 +229,18 @@ def create_payment_request(list_of_docs=None):
     return True
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist()
 def guardian_emails(student):
+    """Form helper for Sales Invoice: guardian emails + latest enrollment of a student."""
+    allowed = frappe.has_permission("Sales Invoice", "create") or (
+        frappe.db.exists("Student", student) and frappe.has_permission("Student", "read", student)
+    )
+    if not allowed:
+        frappe.throw(_("Not permitted"), frappe.PermissionError)
+    return get_guardian_details(student)
+
+
+def get_guardian_details(student):
     enrollments = frappe.get_all(
         "Program Enrollment",
         {"student": student},
@@ -257,7 +277,7 @@ def validate(doc, method=None):
 
 def fetch_guardian_email(doc):
     if doc.is_new():  # Only set values when the document is create
-        values = guardian_emails(doc.student)
+        values = get_guardian_details(doc.student)
         doc.student_email = values.get("concatenated_emails")
         doc.program_enrollment = values.get("program_enrollment")
         doc.program = values.get("program")

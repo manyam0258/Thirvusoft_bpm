@@ -1,5 +1,6 @@
 import frappe
 import json
+from frappe import _
 from frappe.utils import call_hook_method
 from frappe.utils.password import get_decrypted_password
 from frappe.utils.data import urlencode
