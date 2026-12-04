@@ -5,7 +5,12 @@ from erpnext.accounts.doctype.payment_request.payment_request import make_paymen
 @frappe.whitelist()
 
 def trigger_bulk_message(list_of_docs):
-    list_of_docs = json.loads(list_of_docs)
+    list_of_docs = frappe.parse_json(list_of_docs)
+    if not isinstance(list_of_docs, list):
+        frappe.throw(frappe._("Invalid list of Fees"))
+    frappe.has_permission("Payment Request", "create", throw=True)
+    for fees in list_of_docs:
+        frappe.has_permission("Fees", "read", fees, throw=True)
     frappe.enqueue(create_payment_request, list_of_docs = list_of_docs)
     frappe.msgprint("Payment Request Will Be Creating In Backgroud Within 20 Minutes.")
 
@@ -58,6 +63,7 @@ def create_payment_request(list_of_docs=None):
 @frappe.whitelist()
 def update_advance_payments(name):
     fees = frappe.get_doc('Fees',name)
+    fees.check_permission("write")
     gl_entry = frappe.get_all('GL Entry',{'debit':['>',0],'is_cancelled':0,'credit':0,'party_type':'Student','party':fees.student,'against_voucher':name,'voucher_no':['!=',name]},['account','debit'])
     fees.advance_payments = []
     fees.total_advance_payment = 0

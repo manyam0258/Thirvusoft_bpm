@@ -68,7 +68,7 @@ doctype_list_js = {
 # before_install = "thirvusoft_bpm.install.before_install"
 # after_install = "thirvusoft_bpm.install.after_install"
 
-after_migrate = "thirvusoft_bpm.thirvusoft_bpm.custom.py.customisation.payment_entry_customizations"
+# after_migrate is defined once, further below.
 
 # Uninstallation
 # ------------
@@ -125,8 +125,6 @@ override_doctype_class = {
 doc_events = {
 	"Payment Request": {
 		"validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request.get_advance_entries",
-		"on_submit":"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request.background_submit"
-
 	},
     "Fees": {
 		"validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.fees.previous_outstanding_amount",
@@ -135,9 +133,9 @@ doc_events = {
 
 	},
     "Journal Entry": {
-		"on_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.journal_entry.update_fees",
+		# A duplicate "on_submit" key (update_fees) was silently ignored by Python; only this one ever ran.
+		"on_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.journal_entry.update_sales_invoice_allocated_amount",
 		"on_cancel": "thirvusoft_bpm.thirvusoft_bpm.custom.py.journal_entry.update_fees",
-        "on_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.journal_entry.update_sales_invoice_allocated_amount"
 
 
 	},
@@ -146,12 +144,6 @@ doc_events = {
 		"validate":"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.update_letter_head"
         
 
-	},
-	"Purchase Order": {
-		"on_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.purchase_order.send_purchase_msg",
-	},
-	"Request for Quotation": {
-		"on_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.request_for_quotation.send_purchase_msg",
 	},
     "Student": {
 	 	"validate": ["thirvusoft_bpm.thirvusoft_bpm.custom.py.student.validate_wapp_enable" 
@@ -196,7 +188,8 @@ doc_events = {
 # Testing
 # -------
 
-# before_tests = "thirvusoft_bpm.install.before_tests"
+# Test bootstrap: creates "_Test Company" (INR/India) via the setup wizard, as Education does.
+before_tests = "education.education.test_utils.before_tests"
 
 # Overriding Methods
 # ------------------------------
@@ -226,26 +219,9 @@ override_whitelisted_methods = {
 # User Data Protection
 # --------------------
 
-user_data_fields = [
-	{
-		"doctype": "{doctype_1}",
-		"filter_by": "{filter_by}",
-		"redact_fields": ["{field_1}", "{field_2}"],
-		"partial": 1,
-	},
-	{
-		"doctype": "{doctype_2}",
-		"filter_by": "{filter_by}",
-		"partial": 1,
-	},
-	{
-		"doctype": "{doctype_3}",
-		"strict": False,
-	},
-	{
-		"doctype": "{doctype_4}"
-	}
-]
+# Personal-data deletion mapping (DPDP). Intentionally empty until the portal
+# phase defines it; the previous template placeholders were invalid.
+user_data_fields = []
 
 # Authentication and authorization
 # --------------------------------
@@ -269,9 +245,6 @@ fixtures = [
 ]
 
 
-app_include_js = [
-    "/assets/thirvusoft_bpm/js/razorpay_checkout.js"
-]
 
 
 # override_doctype_class = {

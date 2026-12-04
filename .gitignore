@@ -5,3 +5,6 @@
 tags
 thirvusoft_bpm/docs/current
 .koda/
+.commandcode/
+*.egg-info/
+__pycache__/
