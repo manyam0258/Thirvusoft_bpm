@@ -100,10 +100,13 @@ jobs:
           bench get-app --branch version-15 erpnext
           bench get-app --branch version-15 hrms
           bench get-app --branch version-15 payments
-          bench get-app --branch develop education
-          # bench clones with remote "upstream", not "origin": fetch by URL so the remote name does not matter
-          git -C apps/education fetch --depth 1 https://github.com/frappe/education.git "$EDUCATION_COMMIT"
-          git -C apps/education checkout --detach "$EDUCATION_COMMIT"
+          # Install Education at the production commit directly. Installing the develop tip first
+          # runs its frontend yarn install, which now needs Node >= 20.19 and breaks the job.
+          git init -q /tmp/education
+          git -C /tmp/education fetch -q --depth 1 https://github.com/frappe/education.git "$EDUCATION_COMMIT"
+          git -C /tmp/education checkout -q -b ci-pinned FETCH_HEAD
+          bench get-app --branch ci-pinned /tmp/education
+          test "$(git -C apps/education rev-parse HEAD)" = "$EDUCATION_COMMIT"
           bench get-app thirvusoft_bpm "$GITHUB_WORKSPACE"
           bench setup requirements --dev
         env:

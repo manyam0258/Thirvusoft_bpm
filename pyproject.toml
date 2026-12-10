@@ -6,7 +6,12 @@ authors = [
 description = "Thirvusoft BPM - Education-institution customizations for ERPNext"
 requires-python = ">=3.10"
 readme = "README.md"
-dependencies = []
+dependencies = [
+    # PKG-03: Frappe Cloud benches seed setuptools>=82, which dropped pkg_resources.
+    # frappe 15.70 (google-api-python-client 2.2, Dropbox) and payments (razorpay 1.x)
+    # still import it. Remove after frappe >=15.100 and payments >=15.0.1.
+    "setuptools>=71,<81",
+]
 dynamic = ["version"]
 
 [build-system]
