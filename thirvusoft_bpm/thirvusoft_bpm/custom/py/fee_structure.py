@@ -4,6 +4,8 @@ from frappe.utils import flt
 from frappe.model.mapper import get_mapped_doc
 from frappe import _
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import INSTALLMENT_TYPES
+
 @frappe.whitelist()
 def make_fee_schedule(source_name, dialog_values, per_component_amount, total_amount, target_doc=None):
     dialog_values = json.loads(dialog_values)
@@ -40,6 +42,13 @@ def make_fee_schedule(source_name, dialog_values, per_component_amount, total_am
         doc.due_date = distribution.get("due_date")
         if distribution.get("term"):
             doc.academic_term = distribution.get("term")
+
+        # BILL-21: one structure can serve several installments, so the type is chosen per row.
+        installment_type = distribution.get("installment_type")
+        if installment_type:
+            if installment_type not in INSTALLMENT_TYPES:
+                frappe.throw(_("Invalid Installment Type {0} in row {1}.").format(installment_type, distribution.get("idx")))
+            doc.custom_installment_type = installment_type
 
         # Override the component calculations
         for component in doc.components:
