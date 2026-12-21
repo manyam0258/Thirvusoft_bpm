@@ -1,4 +1,5 @@
-"""BILL-21: installment type, cost center and Full Year discount flow Fee Schedule -> Sales Invoice.
+"""BILL-21: installment type and Full Year discount flow Fee Schedule -> Sales Invoice; the cost center
+comes from the Fee Structure (set there by the client) and is left untouched.
 
 Run only on an empty test site, never on a site with production data:
     bench --site fkslive-unittest run-tests --app thirvusoft_bpm --module thirvusoft_bpm.tests.test_bill_run
@@ -77,13 +78,12 @@ class TestBillRun(FrappeTestCase):
 			{"company": COMPANY, "account_number": "1951"},
 			{"account_name": "Fees Full Year", "parent_account": f"Current Assets - {abbr}"},
 		)
-		cls.cost_centers = {}
-		for installment in bill_run.INSTALLMENT_TYPES:
-			cls.cost_centers[installment] = get_or_create(
-				"Cost Center",
-				{"company": COMPANY, "cost_center_name": f"_BILL21 {installment}"},
-				{"parent_cost_center": f"{COMPANY} - {abbr}", "is_group": 0},
-			)
+		# Stands in for a new "FY 2027" center that the client sets on the structure (not the company default).
+		cls.structure_cost_center = get_or_create(
+			"Cost Center",
+			{"company": COMPANY, "cost_center_name": "_BILL21 Tuition"},
+			{"parent_cost_center": f"{COMPANY} - {abbr}", "is_group": 0},
+		)
 
 		cls.full_year_structure = cls.make_structure("Full Year", cls.debtors_full_year, 3 * TERM_AMOUNT)
 		cls.term_structure = cls.make_structure("Installment I", cls.debtors, TERM_AMOUNT)
@@ -97,7 +97,6 @@ class TestBillRun(FrappeTestCase):
 			{
 				"custom_full_year_discount": 5,
 				"custom_full_year_discount_account": self.fees_full_year,
-				**{bill_run.COST_CENTER_FIELD[i]: cc for i, cc in self.cost_centers.items()},
 			},
 		)
 		frappe.db.set_single_value("Selling Settings", "enable_discount_accounting", 1)
@@ -115,7 +114,7 @@ class TestBillRun(FrappeTestCase):
 				"program": PROGRAM,
 				"company": COMPANY,
 				"receivable_account": receivable_account,
-				"cost_center": frappe.db.get_value("Company", COMPANY, "cost_center"),
+				"cost_center": cls.structure_cost_center,
 				"custom_installment": installment,
 				"components": [{"fees_category": FEE_CATEGORY, "amount": amount, "total": amount}],
 			}
@@ -140,11 +139,11 @@ class TestBillRun(FrappeTestCase):
 
 	# ------------------------------------------------------------ Fee Schedule
 
-	def test_full_year_schedule_takes_type_discount_and_cost_center(self):
+	def test_full_year_schedule_takes_type_and_discount(self):
 		schedule = self.make_schedule(self.full_year_structure)
 		self.assertEqual(schedule.custom_installment_type, "Full Year")
 		self.assertEqual(flt(schedule.custom_full_year_discount), 5)
-		self.assertEqual(schedule.cost_center, self.cost_centers["Full Year"])
+		self.assertEqual(schedule.cost_center, self.structure_cost_center)
 
 	def test_term_schedule_needs_a_type_before_submit(self):
 		schedule = self.make_schedule(self.term_structure)
@@ -152,20 +151,15 @@ class TestBillRun(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			schedule.submit()
 
-	def test_term_schedule_cost_center_follows_installment(self):
+	def test_term_schedules_keep_structure_cost_center(self):
 		for installment in ("Installment I", "Installment II", "Installment III"):
 			schedule = self.make_schedule(self.term_structure, installment)
-			self.assertEqual(schedule.cost_center, self.cost_centers[installment])
+			self.assertEqual(schedule.cost_center, self.structure_cost_center)
 			self.assertFalse(flt(schedule.custom_full_year_discount))
 
 	def test_discount_refused_on_term_schedule(self):
 		with self.assertRaises(frappe.ValidationError):
 			self.make_schedule(self.term_structure, "Installment II", discount=5)
-
-	def test_empty_cost_center_setting_keeps_structure_cost_center(self):
-		frappe.db.set_value("Company", COMPANY, "custom_cost_center_installment_ii", None)
-		schedule = self.make_schedule(self.term_structure, "Installment II")
-		self.assertEqual(schedule.cost_center, self.term_structure.cost_center)
 
 	def test_annual_fee_schedule_unchanged(self):
 		schedule = self.make_schedule(self.annual_structure)
@@ -179,7 +173,7 @@ class TestBillRun(FrappeTestCase):
 		invoice = self.make_invoice(self.make_schedule(self.full_year_structure))
 		self.assertEqual(invoice.custom_installment_type, "Full Year")
 		self.assertEqual(invoice.debit_to, self.debtors_full_year)
-		self.assertEqual(invoice.cost_center, self.cost_centers["Full Year"])
+		self.assertEqual(invoice.cost_center, self.structure_cost_center)
 		self.assertEqual(invoice.apply_discount_on, "Grand Total")
 		self.assertEqual(flt(invoice.additional_discount_percentage), 5)
 		self.assertEqual(invoice.additional_discount_account, self.fees_full_year)
@@ -196,13 +190,13 @@ class TestBillRun(FrappeTestCase):
 		}
 		self.assertEqual(flt(gl[self.debtors_full_year].debit), 2850)
 		self.assertEqual(flt(gl[self.fees_full_year].debit), 150)
-		self.assertEqual(gl[self.debtors_full_year].cost_center, self.cost_centers["Full Year"])
+		self.assertEqual(gl[self.debtors_full_year].cost_center, self.structure_cost_center)
 
 	def test_term_invoice_has_no_discount(self):
 		invoice = self.make_invoice(self.make_schedule(self.term_structure, "Installment II"))
 		self.assertEqual(invoice.custom_installment_type, "Installment II")
 		self.assertEqual(invoice.debit_to, self.debtors)
-		self.assertEqual(invoice.cost_center, self.cost_centers["Installment II"])
+		self.assertEqual(invoice.cost_center, self.structure_cost_center)
 		self.assertFalse(flt(invoice.additional_discount_percentage))
 		self.assertEqual(flt(invoice.grand_total), TERM_AMOUNT)
 
@@ -241,8 +235,8 @@ class TestBillRun(FrappeTestCase):
 		self.assertEqual(
 			sorted((s.custom_installment_type, s.cost_center) for s in created),
 			[
-				("Installment II", self.cost_centers["Installment II"]),
-				("Installment III", self.cost_centers["Installment III"]),
+				("Installment II", self.structure_cost_center),
+				("Installment III", self.structure_cost_center),
 			],
 		)
 

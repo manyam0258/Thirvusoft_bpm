@@ -1,15 +1,17 @@
 """BILL-21: origin-driven defaults for the bill run.
 
-The installment type, cost center and Full Year discount are decided once, on the Fee Schedule,
-and copied to every invoice it creates, so staff no longer bulk-edit the draft invoices.
+The installment type and Full Year discount are decided once, on the Fee Schedule, and copied to every
+invoice it creates, so staff no longer bulk-edit the draft invoices.
 
-- Fee Schedule: Installment Type (per row of the Create Fee Schedule dialog, required before submit),
-  cost center from the Company's per-installment setting, Full Year discount from the Company.
+- Fee Schedule: Installment Type (per row of the Create Fee Schedule dialog, required before submit for
+  installment structures), Full Year discount from the Company.
 - Sales Invoice made from a Fee Schedule: Debit To from the schedule's receivable account; for Full Year,
   the additional discount and its account.
 
-Company settings (section "Bill Run"): custom_full_year_discount, custom_full_year_discount_account,
-custom_cost_center_installment_i / _ii / _iii, custom_cost_center_full_year.
+Cost center is not set here: the client sets it on the Fee Structure (user, 2026-12-21), and Education
+carries it to the schedule (fetch_from, re-fetched on every draft save) and to the invoice header.
+
+Company settings (section "Bill Run"): custom_full_year_discount, custom_full_year_discount_account.
 """
 
 import frappe
@@ -20,24 +22,10 @@ FULL_YEAR = "Full Year"
 TERM_INSTALLMENTS = ("Installment I", "Installment II", "Installment III")
 INSTALLMENT_TYPES = (*TERM_INSTALLMENTS, FULL_YEAR)
 
-COST_CENTER_FIELD = {
-	"Installment I": "custom_cost_center_installment_i",
-	"Installment II": "custom_cost_center_installment_ii",
-	"Installment III": "custom_cost_center_installment_iii",
-	FULL_YEAR: "custom_cost_center_full_year",
-}
-
 
 def get_company_settings(company):
-	fields = ["custom_full_year_discount", "custom_full_year_discount_account", *COST_CENTER_FIELD.values()]
+	fields = ["custom_full_year_discount", "custom_full_year_discount_account"]
 	return frappe.db.get_value("Company", company, fields, as_dict=True) or frappe._dict()
-
-
-def get_installment_cost_center(company, installment_type):
-	fieldname = COST_CENTER_FIELD.get(installment_type)
-	if not (company and fieldname):
-		return None
-	return get_company_settings(company).get(fieldname)
 
 
 # ---------------------------------------------------------------- Fee Schedule
@@ -57,11 +45,6 @@ def fee_schedule_validate(doc, method=None):
 	installment_type = doc.get("custom_installment_type")
 	if not installment_type:
 		return
-
-	if doc.is_new() or doc.has_value_changed("custom_installment_type"):
-		cost_center = get_installment_cost_center(doc.company, installment_type)
-		if cost_center:
-			doc.cost_center = cost_center
 
 	if installment_type == FULL_YEAR:
 		if not flt(doc.get("custom_full_year_discount")) and (

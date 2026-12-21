@@ -3,7 +3,6 @@
 User decision 2026-12-21 (OQ-36): Full Year Discount = 5% for every company. The discount account is the
 company's "1951 Fees Full Year" account, which Full Year invoices use today (set by hand on every draft).
 Only companies with that account (the Full Year setup) are touched; values already set are kept.
-Cost centers per installment are left empty here (pending confirmation; empty = keep the structure's).
 Idempotent.
 """
 
