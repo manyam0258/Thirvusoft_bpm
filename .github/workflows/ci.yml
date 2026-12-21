@@ -120,6 +120,9 @@ jobs:
             --install-app education --install-app thirvusoft_bpm
           bench --site test_site set-config allow_tests 1 --parse
           bench --site test_site set-config mute_emails 1 --parse
+          # As on Frappe Cloud production: the app ships enabled Server Scripts (e.g. "Customer Rename"
+          # on Student), which throw when server scripts are disabled.
+          bench set-config -g server_script_enabled 1 --parse
         env:
           CI: "Yes"
 

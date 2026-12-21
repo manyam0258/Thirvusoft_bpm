@@ -2,3 +2,4 @@
 
 [post_model_sync]
 thirvusoft_bpm.patches.v15_1.remove_whatsapp_doctypes
+thirvusoft_bpm.patches.v15_1.set_bill_run_company_defaults

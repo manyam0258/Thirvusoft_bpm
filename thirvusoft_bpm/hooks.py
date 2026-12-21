@@ -36,7 +36,8 @@ doctype_js = {
 				"Company" : "thirvusoft_bpm/custom/js/company.js",
 				"Guardian":"thirvusoft_bpm/custom/js/guardian.js",
 				"Payment Entry":"thirvusoft_bpm/custom/js/payment_entry.js",
-				"Sales Invoice": "thirvusoft_bpm/custom/js/sales_invoice.js"
+				"Sales Invoice": "thirvusoft_bpm/custom/js/sales_invoice.js",
+				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js"
 			}
 doctype_list_js = {
 	"Fees" : "thirvusoft_bpm/custom/js/fees_list.js",
@@ -149,8 +150,15 @@ doc_events = {
 	 	"validate": ["thirvusoft_bpm.thirvusoft_bpm.custom.py.student.validate_wapp_enable" 
                 ]
 	},
+    "Fee Schedule": {
+        # BILL-21: installment type, cost center and Full Year discount decided on the schedule
+        "validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.fee_schedule_validate",
+        "before_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.fee_schedule_before_submit",
+    },
     "Sales Invoice": {
         # "after_insert": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.after_insert",
+        # BILL-21: Debit To and Full Year discount from the Fee Schedule, before totals are computed
+        "before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.sales_invoice_before_validate",
         "validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.validate",
         "on_change": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.update_custom_net_payable"
         
