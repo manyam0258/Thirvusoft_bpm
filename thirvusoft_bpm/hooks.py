@@ -37,11 +37,15 @@ doctype_js = {
 				"Guardian":"thirvusoft_bpm/custom/js/guardian.js",
 				"Payment Entry":"thirvusoft_bpm/custom/js/payment_entry.js",
 				"Sales Invoice": "thirvusoft_bpm/custom/js/sales_invoice.js",
-				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js"
+				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js",
+				"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment.js",
+				"Student Group": "thirvusoft_bpm/custom/js/student_group.js",
 			}
 doctype_list_js = {
 	"Fees" : "thirvusoft_bpm/custom/js/fees_list.js",
-	"Sales Invoice":"thirvusoft_bpm/custom/js/sales_invoice_list.js"
+	"Sales Invoice":"thirvusoft_bpm/custom/js/sales_invoice_list.js",
+	"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment_list.js",
+	"Student Group": "thirvusoft_bpm/custom/js/student_group_list.js",
 	}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
@@ -169,6 +173,15 @@ doc_events = {
 	},
     "Transfer Certificate Request": {
         "on_update": "thirvusoft_bpm.thirvusoft_bpm.doctype.transfer_certificate_request.transfer_certificate_request.send_tcr_guardian_mail"
+    },
+    "Program Enrollment": {
+        # ENR-01: a disabled enrollment (student left) takes the student out of the year's groups
+        "on_update_after_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment.on_update_after_submit",
+    },
+    "Student Group": {
+        # BILL-25: Transport groups fill from the enrollments; ENR-01: no active student who left
+        "before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.student_group.before_validate",
+        "validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.student_group.validate",
     },
 }
 
