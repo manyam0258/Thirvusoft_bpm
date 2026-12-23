@@ -367,6 +367,13 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 			("Program", None, SCHOOL, day(70), YEAR),
 		)
 
+	def test_e1_one_student_in_a_program_without_band_groups(self):
+		self.enroll(self.student())
+
+		self.assertEqual(
+			self.problems("E1"), {GRADE: f"1 student enrolled in {GRADE}, but no band group exists yet."}
+		)
+
 	def transport_group(self, name, students=(), band="2", school=SCHOOL, program=GRADE):
 		return self.group(
 			name,

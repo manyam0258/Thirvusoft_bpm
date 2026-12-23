@@ -89,8 +89,8 @@ def request_waiting(days):
 	area=AREA,
 	severity="High",
 	roles=("Accounts User", "Accounts Manager"),
-	description="The certificate is issued or the request is closed, but fees are still due after counting all "
-	"money received.",
+	description="The certificate is issued or the request is closed, but fees are still due after counting "
+	"all money received.",
 	how_to_fix="Collect the dues, or clear them with a credit note.",
 )
 def left_with_dues(days):

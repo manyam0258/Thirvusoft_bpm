@@ -7,7 +7,8 @@ from importlib import import_module
 import frappe
 
 AREAS = ("Enrollment", "Billing", "Payments", "Transfer Certificate", "System")
-CHECK_MODULES = ("enrollment", "exits", "billing", "payments")  # names of the modules in this package that define checks
+# The names of the modules in this package that define checks.
+CHECK_MODULES = ("enrollment", "exits", "billing", "payments")
 
 
 @dataclass(frozen=True)

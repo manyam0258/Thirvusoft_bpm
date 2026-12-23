@@ -1,7 +1,8 @@
 """RPT-01: the exceptions register (rows, statuses, who sees them), with made-up checks.
 
 Run only on an empty test site, never on a site with production data:
-    bench --site fkslive-unittest run-tests --app thirvusoft_bpm --module thirvusoft_bpm.tests.test_data_exceptions
+    bench --site fkslive-unittest run-tests --app thirvusoft_bpm \
+        --module thirvusoft_bpm.tests.test_data_exceptions
 """
 
 from contextlib import contextmanager

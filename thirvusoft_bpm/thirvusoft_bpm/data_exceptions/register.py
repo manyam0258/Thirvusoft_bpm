@@ -193,7 +193,9 @@ def comparable(field, value):
 def get_student_names(students):
 	if not students:
 		return {}
-	rows = frappe.get_all("Student", filters={"name": ["in", list(students)]}, fields=["name", "student_name"])
+	rows = frappe.get_all(
+		"Student", filters={"name": ["in", list(students)]}, fields=["name", "student_name"]
+	)
 	return {row.name: row.student_name for row in rows}
 
 
@@ -237,7 +239,8 @@ def close(names, now):
 
 def close_rows(code):
 	"""Close the Open rows of a check that staff switched off."""
-	names = frappe.get_all("Data Exception", filters={"exception_check": code, "status": "Open"}, pluck="name")
+	filters = {"exception_check": code, "status": "Open"}
+	names = frappe.get_all("Data Exception", filters=filters, pluck="name")
 	close(names, now_datetime())
 
 

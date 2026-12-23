@@ -7,17 +7,19 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cstr, flt, formatdate, getdate, nowdate
 
-from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import (
+from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.bills import (
 	FULL_YEAR,
 	TERMS,
 	get_cancelled_by_credit_note,
+	get_student_invoices,
+	get_term_bills,
+	get_term_runs,
+)
+from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import (
 	get_edu_branches,
 	get_enrollments,
 	get_fee_accounts,
 	get_leaving_students,
-	get_student_invoices,
-	get_term_bills,
-	get_term_runs,
 	get_year_window,
 	get_years_to_check,
 )
@@ -69,13 +71,16 @@ def installment_not_billed(days):
 		leaving = get_leaving_students(enrollments)
 		full_year = {invoice.student for invoice in get_full_year_invoices(invoices)}
 
-		for enrollment in enrollments:
+		# Of two enrollments only the latest is checked (E6 reports the double).
+		for enrollment in {e.student: e for e in enrollments}.values():
 			class_runs = runs.get((enrollment.edu_branch, enrollment.program))
 			if not class_runs or enrollment.student in leaving:
 				continue
 			mine = bills.get(enrollment.student, [])
 
-			if not mine and enrollment.joined <= latest_joined:
+			if not mine:
+				if enrollment.joined > latest_joined:
+					continue  # a new student: give the office the waiting days
 				problem = _("No installment billed this year.")
 				if enrollment.student in full_year:
 					problem += " " + _("There is only a Full Year invoice.")
@@ -97,19 +102,25 @@ def installment_not_billed(days):
 					for bill in mine
 				)
 				if not covered:
-					problem = _("{0} not billed (class billed on {1}).").format(installment, formatdate(run.date))
+					problem = _("{0} not billed (class billed on {1}).").format(
+						installment, formatdate(run.date)
+					)
 					rows.append(not_billed_row(enrollment, year, installment, problem, run.company, run.date))
 	return rows
 
 
 def get_doubles(invoices):
-	"""The invoices of about the same amount as the largest one, when there are two or more."""
-	invoices = [invoice for invoice in invoices if flt(invoice.grand_total) > 0]
-	if len(invoices) < 2:
-		return []
-	largest = max(flt(invoice.grand_total) for invoice in invoices)
-	alike = [invoice for invoice in invoices if flt(invoice.grand_total) >= 0.9 * largest]
-	return alike if len(alike) > 1 else []
+	"""The largest group of invoices of about the same amount, largest first: each total at least 90% of the
+	next larger one. Of two groups of one size, that of the higher amounts. Empty when none."""
+	groups = []
+	billed = [invoice for invoice in invoices if flt(invoice.grand_total) > 0]
+	for invoice in sorted(billed, key=lambda i: flt(i.grand_total), reverse=True):
+		if groups and flt(invoice.grand_total) >= 0.9 * flt(groups[-1][-1].grand_total):
+			groups[-1].append(invoice)
+		else:
+			groups.append([invoice])
+	largest = max(groups, key=len, default=[])
+	return largest if len(largest) > 1 else []
 
 
 @check(
@@ -164,7 +175,7 @@ def installment_billed_twice(days):
 					student=student,
 					edu_branch=branches.get(student),
 					company=latest.company,
-					amount=sorted((flt(i.grand_total) for i in found), reverse=True)[1],
+					amount=found[1].grand_total,
 					since=latest.posting_date,
 					academic_year=year,
 				)
@@ -201,9 +212,11 @@ def draft_invoice(days):
 	drafts = frappe.db.sql(
 		"""
 		select si.name, si.student, si.company, si.creation, si.posting_date, si.custom_installment_type,
-			si.grand_total, si.is_return, si.fee_schedule, fs.academic_year
+			si.grand_total, si.is_return, si.fee_schedule, fs.academic_year as schedule_year,
+			pe.academic_year as enrollment_year
 		from `tabSales Invoice` si
 		left join `tabFee Schedule` fs on fs.name = si.fee_schedule
+		left join `tabProgram Enrollment` pe on pe.name = si.program_enrollment
 		where si.docstatus = 0 and ifnull(si.student, '') != '' and si.creation < %(before)s
 		order by si.name
 		""",
@@ -221,9 +234,12 @@ def draft_invoice(days):
 	rows = []
 	for draft in drafts:
 		made = getdate(draft.creation)
-		problem = _("Draft since {0}.").format(formatdate(made))
-		year = draft.academic_year
-		if not draft.fee_schedule and draft.posting_date:
+		if draft.is_return:
+			problem = _("Draft credit note since {0}.").format(formatdate(made))
+		else:
+			problem = _("Draft since {0}.").format(formatdate(made))
+		year = draft.schedule_year if draft.fee_schedule else draft.enrollment_year
+		if not year and not draft.fee_schedule and draft.posting_date:
 			year = next(
 				(y for y, (start, end) in windows.items() if end and start <= draft.posting_date <= end), None
 			)
@@ -277,8 +293,8 @@ def get_expected_type(invoice, structure_type):
 	roles=ROLES,
 	description="The installment type does not match the fee structure, or the invoice is on the wrong "
 	"receivable account (Full Year or term).",
-	how_to_fix="On a draft, correct the type or the account. A submitted invoice cannot be changed: check the "
-	"amounts, then cancel and amend it, or accept it with a reason.",
+	how_to_fix="On a draft, correct the type or the account. A submitted invoice cannot be changed: check "
+	"the amounts, then cancel and amend it, or accept it with a reason.",
 )
 def wrong_type_or_account(days):
 	structures = frappe.get_all(
@@ -300,6 +316,8 @@ def wrong_type_or_account(days):
 	rows = []
 	for year in get_years_to_check("B5"):
 		invoices = [invoice for invoice in get_student_invoices(year) if not invoice.is_return]
+		cancelled = get_cancelled_by_credit_note([invoice.name for invoice in invoices])
+		invoices = [invoice for invoice in invoices if invoice.name not in cancelled]
 		branches = get_edu_branches({invoice.student for invoice in invoices if not invoice.fee_schedule})
 		wrong = defaultdict(list)  # (fee schedule, type found): [(invoice, expected)]
 		for invoice in invoices:
@@ -335,9 +353,11 @@ def wrong_type_or_account(days):
 				row(
 					"Fee Schedule",
 					schedule,
-					_("{0} invoices have the type {1}, expected {2}.").format(
-						len(group), found or _("empty"), expected
-					),
+					(
+						_("{0} invoice has the type {1}, expected {2}.")
+						if len(group) == 1
+						else _("{0} invoices have the type {1}, expected {2}.")
+					).format(len(group), found or _("empty"), expected),
 					part=found,
 					company=first.company,
 					since=first.posting_date,

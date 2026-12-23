@@ -21,11 +21,12 @@ from education.education.test_utils import (
 	create_student,
 	create_student_group,
 )
+from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, formatdate, getdate, now_datetime, nowdate
 
 from thirvusoft_bpm.tests.utils import ensure_production_only_fields
-from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import common, register, registry, setup
+from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import bills, common, register, registry, setup
 
 YEAR = "_EXC Year Now"
 OLD_YEAR = "_EXC Year Old"  # overlaps YEAR by some days
@@ -252,7 +253,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			amount=10,
 		)
 
-		self.assertEqual(common.get_tuition_items(), {TUITION, "_EXC Tuition", "_EXC Coaching"})
+		self.assertEqual(bills.get_tuition_items(), {TUITION, "_EXC Tuition", "_EXC Coaching"})
 
 	def test_cancelled_by_credit_note(self):
 		student = self.student()
@@ -267,7 +268,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			self.invoice(student, total=total, return_against=invoice, is_return=1, docstatus=docstatus)
 
 		self.assertEqual(
-			common.get_cancelled_by_credit_note([full, split, partial, draft, free]), {full, split}
+			bills.get_cancelled_by_credit_note([full, split, partial, draft, free]), {full, split}
 		)
 
 	def test_invoices_of_a_year(self):
@@ -279,7 +280,26 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 		self.invoice(student, docstatus=2)
 		self.invoice("", customer="_EXC-C1")
 
-		self.assertEqual({i.name for i in common.get_student_invoices(YEAR)}, {scheduled, manual})
+		self.assertEqual({i.name for i in bills.get_student_invoices(YEAR)}, {scheduled, manual})
+
+	def test_year_of_a_manual_invoice_is_that_of_its_enrollment(self):
+		student = self.student()
+		old = self.enroll(student, days_ago=450, year=OLD_YEAR)
+		new = self.enroll(student)
+		early = self.invoice(student, days_ago=195, program_enrollment=new)  # before the new year
+		late = self.invoice(student, days_ago=10, program_enrollment=old)  # after the old one
+		gone = self.invoice(student, days_ago=20, program_enrollment="_EXC-Gone")
+
+		self.assertEqual({i.name for i in bills.get_student_invoices(YEAR)}, {early, gone})
+		self.assertEqual({i.name for i in bills.get_student_invoices(OLD_YEAR)}, {late})
+
+	def test_b3_year_of_a_manual_draft_is_that_of_its_enrollment(self):
+		student = self.student()
+		new = self.enroll(student)
+		submitted = self.bill(student, FIRST)
+		draft = self.invoice(student, FIRST, days_ago=195, docstatus=0, program_enrollment=new)
+
+		self.assertIn(f"{submitted} is already submitted", self.by_reference("B3")[draft, None])
 
 	def test_term_bills_and_runs(self):
 		billed, drafted, other = self.student(), self.student(), self.student()
@@ -292,17 +312,17 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 		credited = self.bill(other, FIRST)
 		self.invoice(other, total=-1000, return_against=credited, is_return=1)
 
-		bills = common.get_term_bills(YEAR)
+		found = bills.get_term_bills(YEAR)
 
 		self.assertEqual(
-			{student: [i.name for i in mine] for student, mine in bills.items()},
+			{student: [i.name for i in mine] for student, mine in found.items()},
 			{billed: [kept], drafted: [draft]},
 		)
 		# One of three billed (drafts do not count): less than half.
-		self.assertEqual(common.get_term_runs(YEAR, common.get_enrollments(YEAR)), {})
+		self.assertEqual(bills.get_term_runs(YEAR, common.get_enrollments(YEAR)), {})
 
 		self.bill(other, FIRST, days_ago=RUN_I - 3)
-		runs = common.get_term_runs(YEAR, common.get_enrollments(YEAR))
+		runs = bills.get_term_runs(YEAR, common.get_enrollments(YEAR))
 		self.assertEqual(runs, {(SCHOOL, GRADE): {FIRST: {"date": day(RUN_I), "company": COMPANY}}})
 
 	def test_years_to_check(self):
@@ -393,6 +413,67 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 
 		self.assertEqual(self.find("B1"), [])
 
+	def test_b1_new_student_gets_no_row_before_the_waiting_days(self):
+		self.classmates(2, installments=(FIRST,))
+		self.classmates(2, installments=())
+		for run_days_ago in (0, -5):
+			with self.subTest(run_days_ago=run_days_ago):
+				frappe.db.savepoint("exc_new_student")
+				for student in ("_EXC-S1", "_EXC-S2", "_EXC-S3"):
+					self.bill(student, SECOND, days_ago=run_days_ago)
+				new = self.enroll(self.student(), days_ago=1)
+
+				self.assertNotIn(new, {row.reference_name for row in self.find("B1")})
+				self.assertEqual(
+					[row.part for row in self.find("B1", days=1) if row.reference_name == new], ["none"]
+				)
+				frappe.db.rollback(save_point="exc_new_student")
+				self.counter -= 1
+
+	def test_b1_class_that_grows_stays_billed(self):
+		self.classmates(15, installments=(FIRST,))
+		missed = self.enroll(self.student())
+		for _ in range(24):
+			self.enroll(self.student(), days_ago=3)  # after the run
+
+		self.assertEqual(self.by_reference("B1"), {(missed, "none"): "No installment billed this year."})
+
+	def test_b1_class_billed_by_two_schedules(self):
+		late_joiners = insert(
+			"Fee Schedule",
+			academic_year=YEAR,
+			program=GRADE,
+			fee_structure=TERM_STRUCTURE,
+			custom_installment_type=FIRST,
+			company=COMPANY,
+			docstatus=1,
+		).name
+		self.classmates(3, installments=(FIRST,))
+		late = self.student()
+		self.enroll(late)
+		self.bill(late, FIRST, days_ago=RUN_I - 30, schedule=late_joiners)
+		missed = self.enroll(self.student())
+
+		self.assertEqual(self.by_reference("B1"), {(missed, "none"): "No installment billed this year."})
+		enrollments = common.get_enrollments(YEAR)
+		self.assertEqual(bills.get_term_runs(YEAR, enrollments)[SCHOOL, GRADE][FIRST]["date"], day(RUN_I))
+
+	def test_b1_bill_posted_on_the_next_run_date(self):
+		self.classmates(2)
+		student = self.student()
+		enrollment = self.enroll(student)
+		self.invoice(student, days_ago=RUN_II)
+
+		self.assertEqual([key for key in self.by_reference("B1")], [(enrollment, FIRST)])
+
+	def test_b1_only_the_latest_enrollment_is_checked(self):
+		self.classmates(2)
+		student = self.student()
+		self.enroll(student)
+		latest = self.enroll(student, days_ago=100)
+
+		self.assertEqual([key for key in self.by_reference("B1")], [(latest, "none")])
+
 	def test_b1_no_installment_billed_at_all(self):
 		self.classmates(4)
 		nothing, full_year, late, new = (self.student() for _ in range(4))
@@ -477,6 +558,17 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			},
 		)
 
+	def test_b2_double_below_a_larger_invoice(self):
+		student = self.student()
+		self.invoice(student, FIRST, total=2000)
+		first = self.invoice(student, FIRST, total=1000, name="_EXC-INV-A")
+		second = self.invoice(student, FIRST, total=950, name="_EXC-INV-B")
+
+		self.assertEqual(
+			[(row.reference_name, row.amount, row.problem) for row in self.find("B2")],
+			[(second, 950, f"2 {FIRST} invoices of about the same amount: {first}, {second}.")],
+		)
+
 	def test_b2_look_alikes(self):
 		top_up, small, credited, draft, free, one = (self.student() for _ in range(6))
 		for student in (top_up, small, credited, draft, one):
@@ -530,6 +622,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 		alone = self.invoice(lone, SECOND, made=7, docstatus=0)
 		self.invoice(lone, FIRST)  # another installment
 		no_type = self.invoice(untyped, made=30, docstatus=0)
+		credit_note = self.invoice(untyped, FIRST, total=-5, made=8, docstatus=0, is_return=1)
 		self.invoice(untyped)
 		self.invoice(fresh, made=6, docstatus=0)
 		old_draft = self.invoice(other_year, FIRST, days_ago=300, docstatus=0)
@@ -544,6 +637,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 				"delete the draft if it is a copy.",
 				alone: f"Draft since {formatdate(day(7))}.",
 				no_type: f"Draft since {formatdate(day(30))}.",
+				credit_note: f"Draft credit note since {formatdate(day(8))}.",
 				old_draft: f"Draft since {formatdate(day(300))}.",
 			},
 		)
@@ -583,16 +677,23 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			{key: row.problem for key, row in rows.items()},
 			{
 				(term, FIRST): f"2 invoices have the type {FIRST}, expected {SECOND}.",
-				(term, ""): f"1 invoices have the type empty, expected {SECOND}.",
-				(untyped_term, ""): "1 invoices have the type empty, expected an installment.",
-				(full_year, SECOND): f"1 invoices have the type {SECOND}, expected {FY}.",
-				(annual, FIRST): f"1 invoices have the type {FIRST}, expected no type.",
+				(term, ""): f"1 invoice has the type empty, expected {SECOND}.",
+				(untyped_term, ""): "1 invoice has the type empty, expected an installment.",
+				(full_year, SECOND): f"1 invoice has the type {SECOND}, expected {FY}.",
+				(annual, FIRST): f"1 invoice has the type {FIRST}, expected no type.",
 			},
 		)
 		row = rows[term, FIRST]
 		self.assertEqual(
 			(row.reference_doctype, row.company, row.academic_year), ("Fee Schedule", COMPANY, YEAR)
 		)
+
+	def test_b5_invoice_taken_back_in_full_is_left_out(self):
+		student = self.student()
+		wrong = self.bill(student, FIRST, debit_to=MEMO, schedule=self.schedule(SECOND))
+		self.invoice(student, total=-1000, return_against=wrong, is_return=1, debit_to=MEMO)
+
+		self.assertEqual(self.find("B5"), [])
 
 	def test_b5_account_of_a_manual_invoice(self):
 		student = self.student()
@@ -666,7 +767,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			{name: (row.amount, row.problem) for name, row in rows.items()},
 			{
 				student: (700, "Money is on the ledger, but 2 open invoices are not matched with it."),
-				more: (100, "Money is on the ledger, but 1 open invoices are not matched with it."),
+				more: (100, "Money is on the ledger, but 1 open invoice is not matched with it."),
 			},
 		)
 		row = rows[student]
@@ -684,6 +785,46 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 
 		self.assertEqual(
 			{row.reference_name: row.amount for row in self.find("P1")}, {first: 500, second: 200}
+		)
+
+	def credit_note(self, student, against, total, open_amount=None, **values):
+		return self.invoice(
+			student,
+			total=-total,
+			outstanding_amount=-(total if open_amount is None else open_amount),
+			is_return=1,
+			return_against=against,
+			**values,
+		)
+
+	def test_open_credit_notes(self):
+		student, paid = self.student(), self.student()
+		cancelled = self.invoice(student, outstanding_amount=1000)
+		self.credit_note(student, cancelled, 1000)  # only takes its own invoice back
+		corrected = self.invoice(student, outstanding_amount=1000)
+		self.credit_note(student, corrected, 300)
+		self.credit_note(student, corrected, 40, docstatus=0)
+		self.credit_note(student, None, 5, debit_to=OTHER_ACCOUNT)
+		# Paid, then taken back: the family's money.
+		refund = self.invoice(paid)
+		self.credit_note(paid, refund, 800)
+
+		self.assertEqual(
+			common.get_open_credit_notes(),
+			{(self.customer(student), FEES): 300, (self.customer(paid), FEES): 800},
+		)
+
+	def test_p1_credit_notes_reduce_what_is_due(self):
+		corrected, cancelled = self.student(), self.student()
+		bill = self.invoice(corrected, outstanding_amount=1000)
+		self.credit_note(corrected, bill, 300)
+		self.ledger(corrected, 5000)
+		gone = self.invoice(cancelled, outstanding_amount=1000)
+		self.credit_note(cancelled, gone, 1000)
+		self.ledger(cancelled, 5000)
+
+		self.assertEqual(
+			[(row.reference_name, row.amount) for row in self.find("P1")], [(corrected, 700)]
 		)
 
 	# ------------------------------------------------------------ P2
@@ -726,6 +867,28 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			("Sales Invoice", student, SCHOOL, COMPANY, day(2), YEAR),
 		)
 
+	def test_p2_money_and_credit_notes_are_used_once(self):
+		twice, corrected, cancelled = self.student(), self.student(), self.student()
+		self.invoice(twice, days_ago=90, outstanding_amount=1000)
+		newer = self.invoice(twice, days_ago=40, outstanding_amount=1000)
+		self.ledger(twice, 1000)
+		bill = self.invoice(corrected, outstanding_amount=1000)
+		self.credit_note(corrected, bill, 300)
+		self.ledger(corrected, 700)
+		gone = self.invoice(cancelled, outstanding_amount=1000, days_ago=90)
+		self.credit_note(cancelled, gone, 1000)
+		other = self.invoice(cancelled, outstanding_amount=1000, days_ago=40)
+
+		self.assertEqual({row.reference_name for row in self.find("P2")}, {newer, other})
+
+	def test_p2_money_too_small_for_one_invoice_stays_for_the_next(self):
+		student = self.student()
+		large = self.invoice(student, days_ago=90, outstanding_amount=1000)
+		self.invoice(student, days_ago=40, outstanding_amount=400)
+		self.ledger(student, 500)
+
+		self.assertEqual([row.reference_name for row in self.find("P2")], [large])
+
 	# ------------------------------------------------------------ P3
 
 	def receipt(self, student, made=10, mode="Cash", **values):
@@ -762,7 +925,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			{
 				cash: f"Draft receipt since {formatdate(day(7))}, paid by Cash.",
 				online: f"Paid online on {formatdate(day(10))}, but the receipt is still a draft.",
-				unknown: f"Draft receipt since {formatdate(day(10))}, paid by not set.",
+				unknown: f"Draft receipt since {formatdate(day(10))}.",
 			},
 		)
 		row = rows[cash]
@@ -792,7 +955,9 @@ class TestRealBills(FrappeTestCase):
 		cls.students = []
 		for number in (1, 2):
 			student = create_student(
-				first_name="_EXC", last_name=f"Real {number}", student_email_id=f"_exc_real{number}@example.com"
+				first_name="_EXC",
+				last_name=f"Real {number}",
+				student_email_id=f"_exc_real{number}@example.com",
 			)
 			cls.students.append(student.name)
 			create_program_enrollment(
@@ -823,23 +988,76 @@ class TestRealBills(FrappeTestCase):
 			if row.student in students or row.reference_doctype == "Fee Schedule"
 		]
 
-	def test_real_fee_schedule_invoices(self):
-		billed, missed = self.students
+	def setUp(self):
+		frappe.db.savepoint("exc_real_test")
+
+	def tearDown(self):
+		frappe.db.rollback(save_point="exc_real_test")
+
+	def make_schedule(self):
 		schedule = get_fee_structure(self.structure.name)
 		schedule.due_date = add_days(nowdate(), 2)
 		schedule.custom_installment_type = FIRST
 		schedule.append("student_groups", {"student_group": self.GROUP})
 		schedule.save()
 		schedule.submit()
-		invoice = frappe.get_doc("Sales Invoice", create_sales_invoice(schedule.name, billed))
+		return schedule
+
+	def make_invoice(self, schedule, student):
+		invoice = frappe.get_doc("Sales Invoice", create_sales_invoice(schedule.name, student))
 		if invoice.docstatus == 0:
 			invoice.submit()
+		return invoice
+
+	def make_credit_note(self, invoice, rate=None):
+		credit_note = make_sales_return(invoice.name)
+		if rate:
+			credit_note.items[0].rate = rate
+		credit_note.insert()
+		credit_note.submit()
+		return credit_note
+
+	def test_real_credit_notes(self):
+		billed = self.students[0]
+		schedule = self.make_schedule()
+		taken_back, corrected = (self.make_invoice(schedule, billed) for _ in range(2))
+		full = self.make_credit_note(taken_back)
+		partial = self.make_credit_note(corrected, rate=300)
+		# As ERPNext books them: the credit note stays open on itself, the invoice in full.
+		for doc, due in ((taken_back, 1000), (full, -1000), (corrected, 1000), (partial, -300)):
+			self.assertEqual(frappe.db.get_value("Sales Invoice", doc.name, "outstanding_amount"), due)
+		account = (corrected.customer, corrected.debit_to)
+
+		self.assertEqual(common.get_open_credit_notes()[account], 300)
+		with patch.object(common, "get_current_year", return_value=DEFAULT_ACADEMIC_YEAR):
+			self.assertEqual(
+				[(row.reference_name, row.amount) for row in self.find("P2", days=0)],
+				[(corrected.name, 1000)],
+			)
+			insert(
+				"Payment Ledger Entry",
+				party_type="Customer",
+				party=corrected.customer,
+				account=corrected.debit_to,
+				amount=-5000,
+				against_voucher_type="Payment Entry",
+				delinked=0,
+			)
+			self.assertEqual(self.find("P2", days=0), [])
+			self.assertEqual([row.amount for row in self.find("P1")], [700])
+
+	def test_real_fee_schedule_invoices(self):
+		billed, missed = self.students
+		schedule = self.make_schedule()
+		invoice = self.make_invoice(schedule, billed)
 		year = DEFAULT_ACADEMIC_YEAR
 
 		with patch.object(common, "get_current_year", return_value=year):
+			# No bill at all, and joined today: nothing until the waiting days are over.
+			self.assertEqual(self.find("B1"), [])
 			self.assertEqual(
-				[(row.student, row.part, row.problem) for row in self.find("B1")],
-				[(missed, FIRST, f"{FIRST} not billed (class billed on {formatdate(nowdate())}).")],
+				[(row.student, row.part, row.problem) for row in self.find("B1", days=0)],
+				[(missed, "none", "No installment billed this year.")],
 			)
 			self.assertEqual(self.find("B2"), [])
 			self.assertEqual(self.find("B5"), [])
@@ -847,9 +1065,7 @@ class TestRealBills(FrappeTestCase):
 				[(row.reference_name, row.amount) for row in self.find("P2", days=0)], [(invoice.name, 1000)]
 			)
 
-			again = frappe.get_doc("Sales Invoice", create_sales_invoice(schedule.name, billed))
-			if again.docstatus == 0:
-				again.submit()
+			self.make_invoice(schedule, billed)
 			self.assertEqual(
 				[(row.student, row.part, row.amount) for row in self.find("B2")], [(billed, FIRST, 1000)]
 			)

@@ -7,10 +7,14 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, formatdate, getdate, nowdate
 
+from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.bills import (
+	get_cancelled_by_credit_note,
+	get_student_invoices,
+)
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import (
 	get_edu_branches,
 	get_fee_accounts,
-	get_student_invoices,
+	get_open_credit_notes,
 	get_unmatched_credit,
 	get_years_to_check,
 )
@@ -45,21 +49,29 @@ def money_not_matched(days):
 			"student": ["is", "set"],
 			"debit_to": ["in", list({account for _customer, account in credit})],
 		},
-		fields=["student", "customer", "company", "debit_to", "outstanding_amount", "posting_date"],
+		fields=["name", "student", "customer", "company", "debit_to", "outstanding_amount", "posting_date"],
 		order_by="posting_date asc, name asc",
 	)
+	cancelled = get_cancelled_by_credit_note([invoice.name for invoice in invoices])
+	credit_notes = get_open_credit_notes()
 	groups = defaultdict(list)
 	for invoice in invoices:
-		if (invoice.customer, invoice.debit_to) in credit:
+		if invoice.name not in cancelled and (invoice.customer, invoice.debit_to) in credit:
 			groups[(invoice.student, invoice.debit_to)].append(invoice)
 
 	branches = get_edu_branches({student for student, _account in groups})
 	rows = []
 	for (student, account), open_invoices in sorted(groups.items()):
 		due = sum(flt(invoice.outstanding_amount) for invoice in open_invoices)
+		customers = sorted({invoice.customer for invoice in open_invoices})
+		# Credit notes and money counted here are gone for the next student of the same customer.
+		for customer in customers:
+			used = min(credit_notes.get((customer, account), 0), due)
+			if used:
+				credit_notes[(customer, account)] -= used
+				due -= used
 		matchable = 0
-		for customer in sorted({invoice.customer for invoice in open_invoices}):
-			# Money counted here is gone for the next student of the same customer.
+		for customer in customers:
 			used = min(credit[(customer, account)], due - matchable)
 			credit[(customer, account)] -= used
 			matchable += used
@@ -69,9 +81,11 @@ def money_not_matched(days):
 				row(
 					"Student",
 					student,
-					_("Money is on the ledger, but {0} open invoices are not matched with it.").format(
-						len(open_invoices)
-					),
+					(
+						_("Money is on the ledger, but {0} open invoice is not matched with it.")
+						if len(open_invoices) == 1
+						else _("Money is on the ledger, but {0} open invoices are not matched with it.")
+					).format(len(open_invoices)),
 					part=account,
 					student=student,
 					edu_branch=branches.get(student),
@@ -81,6 +95,39 @@ def money_not_matched(days):
 				)
 			)
 	return rows
+
+
+def get_uncovered_invoices():
+	"""Unpaid fee invoices of the years checked, with `academic_year`, that the family's credit (money not
+	matched and open credit notes) does not cover. The credit is used once, oldest invoice first: a family
+	that has paid needs the money matched (P1), not a payment link."""
+	accounts = get_fee_accounts()
+	unpaid = {}
+	for year in get_years_to_check("P2"):
+		for invoice in get_student_invoices(year):
+			if (
+				invoice.docstatus == 1
+				and not invoice.is_return
+				and invoice.debit_to == accounts.get(invoice.company)
+				and flt(invoice.outstanding_amount) > 1
+			):
+				invoice.academic_year = year
+				unpaid[invoice.name] = invoice
+	cancelled = get_cancelled_by_credit_note(list(unpaid))
+
+	credit = defaultdict(float, get_open_credit_notes())
+	for key, amount in get_unmatched_credit().items():
+		credit[key] += flt(amount)
+	uncovered = []
+	for invoice in sorted(unpaid.values(), key=lambda i: (i.posting_date, i.name)):
+		if invoice.name in cancelled:
+			continue
+		key, due = (invoice.customer, invoice.debit_to), flt(invoice.outstanding_amount)
+		if flt(credit[key], 2) >= due:
+			credit[key] -= due
+		else:
+			uncovered.append(invoice)
+	return uncovered
 
 
 @check(
@@ -95,52 +142,40 @@ def money_not_matched(days):
 )
 def unpaid_without_payment_link(days):
 	latest = getdate(add_days(nowdate(), -days))
-	accounts = get_fee_accounts()
-	credit = get_unmatched_credit()
-	rows = []
-	for year in get_years_to_check("P2"):
-		unpaid = [
-			invoice
-			for invoice in get_student_invoices(year)
-			if invoice.docstatus == 1
-			and not invoice.is_return
-			and invoice.debit_to == accounts.get(invoice.company)
-			and flt(invoice.outstanding_amount) > 1
-			and getdate(invoice.posting_date) <= latest
-			and getdate(invoice.creation) <= latest
-			# A family that has paid needs the money matched (P1), not a payment link.
-			and flt(credit.get((invoice.customer, invoice.debit_to))) < flt(invoice.outstanding_amount)
-		]
-		if not unpaid:
-			continue
-		requested = set(
-			frappe.get_all(
-				"Payment Request",
-				filters={
-					"docstatus": 1,
-					"reference_doctype": "Sales Invoice",
-					"reference_name": ["in", [invoice.name for invoice in unpaid]],
-				},
-				pluck="reference_name",
-			)
+	rows = [
+		invoice
+		for invoice in get_uncovered_invoices()
+		if getdate(invoice.posting_date) <= latest and getdate(invoice.creation) <= latest
+	]
+	if not rows:
+		return []
+	requested = set(
+		frappe.get_all(
+			"Payment Request",
+			filters={
+				"docstatus": 1,
+				"reference_doctype": "Sales Invoice",
+				"reference_name": ["in", [invoice.name for invoice in rows]],
+			},
+			pluck="reference_name",
 		)
-		branches = get_edu_branches({invoice.student for invoice in unpaid})
-		rows.extend(
-			row(
-				"Sales Invoice",
-				invoice.name,
-				_("No payment request was made for this invoice."),
-				student=invoice.student,
-				edu_branch=branches.get(invoice.student),
-				company=invoice.company,
-				amount=invoice.outstanding_amount,
-				since=invoice.posting_date,
-				academic_year=year,
-			)
-			for invoice in unpaid
-			if invoice.name not in requested
+	)
+	branches = get_edu_branches({invoice.student for invoice in rows})
+	return [
+		row(
+			"Sales Invoice",
+			invoice.name,
+			_("No payment request was made for this invoice."),
+			student=invoice.student,
+			edu_branch=branches.get(invoice.student),
+			company=invoice.company,
+			amount=invoice.outstanding_amount,
+			since=invoice.posting_date,
+			academic_year=invoice.academic_year,
 		)
-	return rows
+		for invoice in rows
+		if invoice.name not in requested
+	]
 
 
 @check(
@@ -181,10 +216,12 @@ def draft_receipt(days):
 		made = getdate(receipt.creation)
 		if receipt.mode_of_payment == ONLINE_MODE:
 			problem = _("Paid online on {0}, but the receipt is still a draft.").format(formatdate(made))
-		else:
+		elif receipt.mode_of_payment:
 			problem = _("Draft receipt since {0}, paid by {1}.").format(
-				formatdate(made), receipt.mode_of_payment or _("not set")
+				formatdate(made), receipt.mode_of_payment
 			)
+		else:
+			problem = _("Draft receipt since {0}.").format(formatdate(made))
 		student = students.get(receipt.party, frappe._dict())
 		rows.append(
 			row(

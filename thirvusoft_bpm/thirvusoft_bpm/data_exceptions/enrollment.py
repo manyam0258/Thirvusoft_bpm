@@ -64,7 +64,8 @@ def get_groups_by_class(year, enrollments, members):
 	area="Enrollment",
 	severity="High",
 	roles=ROLES,
-	description="Enrolled this year, but not active in any transport band group. Such a student gets no bill.",
+	description="Enrolled this year, but not active in any transport band group. Such a student gets no "
+	"bill.",
 	how_to_fix="Open the band group and click Update Students from Enrollments, or add the student there by "
 	"hand. If the student left, tick Disabled on the enrollment.",
 )
@@ -103,9 +104,11 @@ def not_in_band_group(days):
 			row(
 				"Program",
 				program,
-				_("{0} students enrolled in {1}, but no band group exists yet.").format(
-					len({e.student for e in missing}), program
-				),
+				(
+					_("{0} student enrolled in {1}, but no band group exists yet.")
+					if len({e.student for e in missing}) == 1
+					else _("{0} students enrolled in {1}, but no band group exists yet.")
+				).format(len({e.student for e in missing}), program),
 				part=school,
 				edu_branch=school,
 				since=min(e.joined for e in missing),
@@ -150,8 +153,8 @@ def wrong_band_group(days):
 	area="Enrollment",
 	severity="Medium",
 	roles=ROLES,
-	description="A Transfer Certificate was requested after this year's enrollment, but the enrollment is not "
-	"disabled. The next bill run can bill the student again.",
+	description="A Transfer Certificate was requested after this year's enrollment, but the enrollment is "
+	"not disabled. The next bill run can bill the student again.",
 	how_to_fix="If the student left, tick Disabled on the enrollment. If the student stays, cancel the "
 	"Transfer Certificate request.",
 )
@@ -184,8 +187,8 @@ def left_but_enrolled(days):
 	roles=ROLES,
 	description="The Trip Band is empty, or it is 0 (no transport) although a bus route, pickup or drop is "
 	"filled in.",
-	how_to_fix="Set the Trip Band on the enrollment (0 = no transport). If the student stopped using the bus, "
-	"clear the route.",
+	how_to_fix="Set the Trip Band on the enrollment (0 = no transport). If the student stopped using the "
+	"bus, clear the route.",
 )
 def missing_transport_band(days):
 	year = get_current_year()
