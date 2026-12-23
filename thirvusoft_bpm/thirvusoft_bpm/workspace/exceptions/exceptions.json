@@ -1,0 +1,92 @@
+{
+ "charts": [],
+ "content": "[{\"id\":\"excHead1\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>Open exceptions</b></span>\",\"col\":12}},{\"id\":\"excCard0\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Enrollment Exceptions\",\"col\":4}},{\"id\":\"excCard1\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Billing Exceptions\",\"col\":4}},{\"id\":\"excCard2\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"Payment Exceptions\",\"col\":4}},{\"id\":\"excCard3\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"TC Exceptions\",\"col\":4}},{\"id\":\"excCard4\",\"type\":\"number_card\",\"data\":{\"number_card_name\":\"System Exceptions\",\"col\":4}},{\"id\":\"excSpace1\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"excHead2\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\"><b>Your Shortcuts</b></span>\",\"col\":12}},{\"id\":\"excShort0\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Open Exceptions\",\"col\":3}},{\"id\":\"excShort1\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Data Exceptions Summary\",\"col\":3}},{\"id\":\"excShort2\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Checks\",\"col\":3}},{\"id\":\"excShort3\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Exception Settings\",\"col\":3}}]",
+ "creation": "2026-12-23 21:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 1,
+ "icon": "notification",
+ "idx": 0,
+ "indicator_color": "red",
+ "is_hidden": 0,
+ "label": "Exceptions",
+ "links": [],
+ "modified": "2026-12-23 22:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Exceptions",
+ "number_cards": [
+  {
+   "label": "Enrollment Exceptions",
+   "number_card_name": "Enrollment Exceptions"
+  },
+  {
+   "label": "Billing Exceptions",
+   "number_card_name": "Billing Exceptions"
+  },
+  {
+   "label": "Payment Exceptions",
+   "number_card_name": "Payment Exceptions"
+  },
+  {
+   "label": "TC Exceptions",
+   "number_card_name": "TC Exceptions"
+  },
+  {
+   "label": "System Exceptions",
+   "number_card_name": "System Exceptions"
+  }
+ ],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Accounts User"
+  },
+  {
+   "role": "Accounts Manager"
+  },
+  {
+   "role": "Academics User"
+  },
+  {
+   "role": "Education Manager"
+  }
+ ],
+ "sequence_id": 2.5,
+ "shortcuts": [
+  {
+   "label": "Open Exceptions",
+   "type": "DocType",
+   "link_to": "Data Exception",
+   "doc_view": "List",
+   "stats_filter": "{\"status\": \"Open\"}",
+   "format": "{} Open",
+   "color": "Red"
+  },
+  {
+   "label": "Data Exceptions Summary",
+   "type": "Report",
+   "link_to": "Data Exceptions Summary"
+  },
+  {
+   "label": "Checks",
+   "type": "DocType",
+   "link_to": "Data Exception Check",
+   "doc_view": "List"
+  },
+  {
+   "label": "Exception Settings",
+   "type": "DocType",
+   "link_to": "Data Exception Settings"
+  }
+ ],
+ "title": "Exceptions"
+}

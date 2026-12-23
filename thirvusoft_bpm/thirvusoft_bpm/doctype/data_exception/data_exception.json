@@ -1,0 +1,281 @@
+{
+ "actions": [],
+ "autoname": "EXC-.#####",
+ "creation": "2026-12-23 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "problem",
+  "check_section",
+  "status",
+  "exception_check",
+  "area",
+  "severity",
+  "student_column",
+  "student",
+  "student_name",
+  "edu_branch",
+  "company",
+  "record_section",
+  "reference_doctype",
+  "reference_name",
+  "amount",
+  "academic_year",
+  "dates_column",
+  "since",
+  "first_found",
+  "last_found",
+  "closed_on",
+  "accepted_section",
+  "accepted_reason",
+  "accepted_column",
+  "accepted_by",
+  "accepted_on",
+  "accepted_amount",
+  "row_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "problem",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Problem",
+   "read_only": 1
+  },
+  {
+   "fieldname": "check_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "default": "Open",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Open\nAccepted\nClosed",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "exception_check",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Check",
+   "options": "Data Exception Check",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "area",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Area",
+   "options": "Enrollment\nBilling\nPayments\nTransfer Certificate\nSystem",
+   "read_only": 1
+  },
+  {
+   "fieldname": "severity",
+   "fieldtype": "Select",
+   "label": "Severity",
+   "options": "High\nMedium\nLow",
+   "read_only": 1
+  },
+  {
+   "fieldname": "student_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "student",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Student",
+   "options": "Student",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "student_name",
+   "fieldtype": "Data",
+   "label": "Student Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "edu_branch",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "School",
+   "options": "Edu Branch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "record_section",
+   "fieldtype": "Section Break",
+   "label": "Record"
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Record Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Record",
+   "options": "reference_doctype",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Amount",
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "academic_year",
+   "fieldtype": "Link",
+   "label": "Academic Year",
+   "options": "Academic Year",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dates_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "since",
+   "fieldtype": "Date",
+   "label": "Problem since",
+   "read_only": 1
+  },
+  {
+   "fieldname": "first_found",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "First found",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_found",
+   "fieldtype": "Datetime",
+   "label": "Last found",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Datetime",
+   "label": "Closed on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accepted_section",
+   "fieldtype": "Section Break",
+   "label": "Accepted",
+   "depends_on": "eval:doc.status == \"Accepted\""
+  },
+  {
+   "fieldname": "accepted_reason",
+   "fieldtype": "Small Text",
+   "label": "Accepted reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accepted_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "accepted_by",
+   "fieldtype": "Link",
+   "label": "Accepted by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accepted_on",
+   "fieldtype": "Datetime",
+   "label": "Accepted on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accepted_amount",
+   "fieldtype": "Currency",
+   "hidden": 1,
+   "label": "Accepted amount",
+   "read_only": 1
+  },
+  {
+   "fieldname": "row_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Row key",
+   "length": 255,
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-23 22:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Data Exception",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts User",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Manager",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Academics User",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Education Manager",
+   "write": 1
+  }
+ ],
+ "search_fields": "student,student_name,reference_name",
+ "sort_field": "first_found",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "problem"
+}

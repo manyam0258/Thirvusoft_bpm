@@ -1,0 +1,67 @@
+{
+ "actions": [],
+ "creation": "2026-12-23 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "recipients_section",
+  "recipients",
+  "options_section",
+  "reminder_days",
+  "last_email_on",
+  "show_cards"
+ ],
+ "fields": [
+  {
+   "description": "Each person gets one email in the morning, only when something is new. On Mondays it also lists what is open for too long. Leave School and Company empty for all.",
+   "fieldname": "recipients_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Table",
+   "label": "Recipients",
+   "options": "Data Exception Recipient"
+  },
+  {
+   "fieldname": "options_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "default": "7",
+   "fieldname": "reminder_days",
+   "fieldtype": "Int",
+   "label": "Remind after (days)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "last_email_on",
+   "fieldtype": "Datetime",
+   "label": "Last email on",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "show_cards",
+   "fieldtype": "Check",
+   "label": "Show open exceptions on the Home, Accounting and Education pages"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-23 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Data Exception Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

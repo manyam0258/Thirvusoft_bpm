@@ -1,0 +1,22 @@
+{
+ "aggregate_function_based_on": "",
+ "creation": "2026-12-23 21:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Number Card",
+ "document_type": "Data Exception",
+ "dynamic_filters_json": "[]",
+ "filters_json": "[[\"Data Exception\", \"status\", \"=\", \"Open\", false], [\"Data Exception\", \"area\", \"=\", \"Payments\", false]]",
+ "function": "Count",
+ "idx": 0,
+ "is_public": 1,
+ "is_standard": 1,
+ "label": "Payment Exceptions",
+ "modified": "2026-12-23 21:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Payment Exceptions",
+ "owner": "Administrator",
+ "show_percentage_stats": 0,
+ "stats_time_interval": "Daily",
+ "type": "Document Type"
+}

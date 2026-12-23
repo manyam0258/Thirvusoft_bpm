@@ -275,7 +275,25 @@ fixtures = [
 
 
 
-after_migrate = ["thirvusoft_bpm.patches.custom_razorpay_setting.monkey_patch_razorpay"]
+after_migrate = [
+    "thirvusoft_bpm.patches.custom_razorpay_setting.monkey_patch_razorpay",
+    "thirvusoft_bpm.thirvusoft_bpm.data_exceptions.setup.after_migrate",
+]
+
+# RPT-01: exceptions register. A user sees the rows of the checks their roles handle, and a row never
+# stops staff from deleting the record it reports.
+permission_query_conditions = {
+    "Data Exception": "thirvusoft_bpm.thirvusoft_bpm.data_exceptions.register.get_permission_query_conditions",
+}
+has_permission = {
+    "Data Exception": "thirvusoft_bpm.thirvusoft_bpm.data_exceptions.register.has_permission",
+}
+scheduler_events = {
+    "cron": {
+        "0 6 * * *": ["thirvusoft_bpm.thirvusoft_bpm.data_exceptions.digest.morning_run"],
+    },
+}
+ignore_links_on_delete = ["Data Exception"]
 
 # hooks.py
 
