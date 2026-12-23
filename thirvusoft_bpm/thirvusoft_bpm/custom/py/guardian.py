@@ -6,7 +6,10 @@ def update_student_table(name):
     if name:
         gd_doc = frappe.get_doc("Guardian",name)
         gd_doc.ts_students = []
-        students = frappe.get_all("Student Guardian", filters={"guardian": gd_doc.name}, fields=["parent"])
+        # parenttype: guardians are on Student Applicants too, and those are not students yet
+        students = frappe.get_all(
+            "Student Guardian", filters={"guardian": gd_doc.name, "parenttype": "Student"}, fields=["parent"]
+        )
         for student in students:
             gd_doc.append("ts_students",
                 {

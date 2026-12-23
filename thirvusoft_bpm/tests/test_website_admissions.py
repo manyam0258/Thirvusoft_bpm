@@ -291,6 +291,23 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		self.assertEqual((guardian.email_address, guardian.occupation), ("Old@Example.com", "Pilot"))
 		self.assertEqual(guardian.guardian_name, "Mr. Test Fathers Rao")
 
+	def test_guardian_lists_students_not_applicants(self):
+		self.website.registrations = [registration(1)]
+		fetch.run()
+		father = self.applicant(1).guardians[0].guardian
+		student = frappe.get_doc(
+			{
+				"doctype": "Student",
+				"first_name": "Older Child",
+				"student_email_id": "older.adm@example.com",
+				"guardians": [{"guardian": father, "relation": "Father"}],
+			}
+		).insert()
+		student.reload()  # Education wrote the customer to it
+		student.save()
+		listed = [row.student for row in frappe.get_doc("Guardian", father).ts_students]
+		self.assertEqual(listed, [student.name])
+
 	def test_who_is_the_same_parent(self):
 		mail = {"email_address": "shared.adm@example.com"}
 		mother = self.add_guardian("Priya Admkumar", "Mother", **mail)
