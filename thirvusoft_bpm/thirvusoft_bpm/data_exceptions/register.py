@@ -86,7 +86,9 @@ def note_failure(code):
 def run_checks(codes=None):
 	"""Run every enabled check (or those of `codes`). A check that fails keeps its rows as they are and does
 	not stop the others. Returns {code: result or None}."""
-	with own_transaction():  # holds no lock on a check record while waiting for that check's turn
+	# Its own lock: first runs at the same moment would create the same check records and deadlock. The
+	# commit inside it also means no check record stays locked while waiting for that check's turn.
+	with filelock("data_exception_checks", timeout=60), own_transaction():
 		sync_checks()
 	filters = {"enabled": 1}
 	if codes is not None:

@@ -399,6 +399,27 @@ class TestDataExceptions(FrappeTestCase):
 			self.run_outside_test_mode(), ["lock", "commit", "find", "rollback", "unlock", "raised"]
 		)
 
+	def test_check_records_are_synced_by_one_run_at_a_time(self):
+		# Two first runs would otherwise create the same Data Exception Check records at the same moment.
+		events = []
+
+		@contextmanager
+		def lock(name, **kwargs):
+			events.append(f"lock {name}")
+			try:
+				yield
+			finally:
+				events.append("unlock")
+
+		with (
+			patch.dict(frappe.flags, {"in_test": False}),
+			patch.object(register, "filelock", lock),
+			patch.object(register, "sync_checks", lambda: events.append("sync")),
+			patch.object(frappe.db, "commit", lambda: events.append("commit")),
+		):
+			register.run_checks([])
+		self.assertEqual(events, ["lock data_exception_checks", "commit", "sync", "commit", "unlock"])
+
 	def test_check_switched_off_while_waiting_for_the_lock_adds_nothing(self):
 		@contextmanager
 		def lock(*args, **kwargs):
