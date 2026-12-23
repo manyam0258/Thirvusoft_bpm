@@ -1,9 +1,162 @@
-from education.education.doctype.program_enrollment_tool.program_enrollment_tool import ProgramEnrollmentTool
-from frappe import _
-from education.education.api import enroll_student
+"""Program Enrollment customisations.
+
+ENR-01: a student who leaves during the year cannot have the enrollment cancelled once invoices link to it,
+so the enrollment is marked "Disabled" (allow on submit). A disabled enrollment takes the student out of
+that year's student groups, so later bill runs skip the student, and the Program Enrollment Tool does not
+promote the student to the next year.
+
+ENR-02: the transport fields sit on their own "Transport" tab (layout below).
+"""
 
 import frappe
+from education.education.api import enroll_student
+from education.education.doctype.program_enrollment_tool.program_enrollment_tool import ProgramEnrollmentTool
+from frappe import _
+
+# Transport tab of the Program Enrollment form, in display order (custom/program_enrollment.json).
+TRANSPORT_LAYOUT = (
+	"custom_transport_tab",
+	"trip_band",
+	"custom_transport_column_break",
+	"trip_distance",
+	"custom_pickup_section",
+	"pickup_location",
+	"custom_pickup_column_break",
+	"route_no",
+	"custom_drop_section",
+	"drop_location",
+	"custom_drop_column_break",
+	"drop_route",
+)
+
+
+def get_exited_students(students, academic_year, program=None):
+	"""Students who left: all their submitted enrollments of the year are disabled, or, when a program is
+	given, all their submitted enrollments of the year in that program are disabled."""
+	students = list(set(students))
+	if not students:
+		return set()
+
+	enrollments = frappe.get_all(
+		"Program Enrollment",
+		filters={"student": ["in", students], "academic_year": academic_year, "docstatus": 1},
+		fields=["student", "program", "custom_disabled"],
+	)
+
+	def left(rows):
+		disabled = {row.student for row in rows if row.custom_disabled}
+		enabled = {row.student for row in rows if not row.custom_disabled}
+		return disabled - enabled
+
+	exited = left(enrollments)
+	if program:
+		exited |= left([row for row in enrollments if row.program == program])
+	return exited
+
+
+def on_update_after_submit(doc, method=None):
+	"""doc_events: Program Enrollment.on_update_after_submit (ENR-01)."""
+	if not doc.has_value_changed("custom_disabled"):
+		return
+
+	if doc.custom_disabled:
+		groups = deactivate_in_student_groups(doc)
+		if groups:
+			message = _("{0} set inactive in student groups {1}: later bill runs skip the student.").format(
+				doc.student, ", ".join(groups)
+			)
+		else:
+			message = _("{0} is not active in any student group of {1}.").format(
+				doc.student, doc.academic_year
+			)
+		doc.add_comment("Info", _("Enrollment disabled (student left). {0}").format(message))
+		frappe.msgprint(message, title=_("Enrollment disabled"), indicator="orange")
+	else:
+		message = _(
+			"The student is not added back to student groups automatically. Transport groups take the "
+			"student back with Update Students from Enrollments; add the student to other groups by hand."
+		)
+		doc.add_comment("Info", _("Enrollment enabled again."))
+		frappe.msgprint(message, title=_("Enrollment enabled again"), indicator="blue")
+
+
+def deactivate_in_student_groups(enrollment):
+	"""Set the student inactive in the student groups of the enrollment's academic year: the groups of its
+	program, and all groups of the year when no other enabled enrollment of the year remains.
+	Returns the group names."""
+	still_enrolled = frappe.db.exists(
+		"Program Enrollment",
+		{
+			"student": enrollment.student,
+			"academic_year": enrollment.academic_year,
+			"docstatus": 1,
+			"custom_disabled": 0,
+			"name": ["!=", enrollment.name],
+		},
+	)
+
+	group = frappe.qb.DocType("Student Group")
+	member = frappe.qb.DocType("Student Group Student")
+	query = (
+		frappe.qb.from_(member)
+		.join(group)
+		.on(group.name == member.parent)
+		.select(member.name, member.parent)
+		.where(member.parenttype == "Student Group")
+		.where(member.student == enrollment.student)
+		.where(member.active == 1)
+		.where(group.academic_year == enrollment.academic_year)
+	)
+	if still_enrolled:
+		query = query.where(group.program == enrollment.program)
+
+	rows = query.run(as_dict=True)
+	for row in rows:
+		# Direct update: re-validating whole groups would fail on unrelated rows (e.g. disabled Students).
+		frappe.db.set_value("Student Group Student", row.name, "active", 0)
+	return sorted({row.parent for row in rows})
+
+
 class CustomEnrollment(ProgramEnrollmentTool):
+	@frappe.whitelist()
+	def get_students(self):
+		"""ENR-01: from Program Enrollment, list only students with a submitted or draft enrollment that is
+		not disabled (core also lists cancelled enrollments, and a student twice after an amendment)."""
+		students = super().get_students()
+		if self.get_students_from != "Program Enrollment":
+			return students
+
+		filters = {
+			"student": ["in", [row.student for row in students]],
+			"program": self.program,
+			"academic_year": self.academic_year,
+			"docstatus": ["!=", 2],
+			"custom_disabled": 0,
+		}
+		if self.academic_term:
+			filters["academic_term"] = self.academic_term
+		if self.student_batch:
+			filters["student_batch_name"] = self.student_batch
+
+		inactive = set(
+			frappe.get_all(
+				"Student",
+				filters={"name": ["in", [row.student for row in students]], "enabled": 0},
+				pluck="name",
+			)
+		)
+		rows = frappe.get_all(
+			"Program Enrollment",
+			filters=filters,
+			fields=["student", "student_name", "student_batch_name", "student_category"],
+			order_by="creation asc",
+		)
+		# One row per student, from the latest enrollment.
+		result = list({row.student: row for row in rows if row.student not in inactive}.values())
+		if not result:
+			frappe.throw(_("No students Found"))
+		return result
+
 	@frappe.whitelist()
 	def enroll_students(self):
 		total = len(self.students)

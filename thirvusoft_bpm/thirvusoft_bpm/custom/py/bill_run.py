@@ -18,6 +18,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment import get_exited_students
+
 FULL_YEAR = "Full Year"
 TERM_INSTALLMENTS = ("Installment I", "Installment II", "Installment III")
 INSTALLMENT_TYPES = (*TERM_INSTALLMENTS, FULL_YEAR)
@@ -70,6 +72,29 @@ def fee_schedule_before_submit(doc, method=None):
 		frappe.throw(
 			_("Set the Installment Type before submitting the Fee Schedule."),
 			title=_("Installment Type missing"),
+		)
+	check_exited_students(doc)
+
+
+def check_exited_students(doc):
+	"""ENR-01: no invoice for a student who left. Disabling an enrollment sets the student inactive in the
+	groups; this stops a run if a group still has such a student active (e.g. set active again by hand)."""
+	groups = [row.student_group for row in doc.student_groups if row.student_group]
+	if not groups:
+		return
+	members = frappe.get_all(
+		"Student Group Student",
+		filters={"parenttype": "Student Group", "parent": ["in", groups], "active": 1},
+		fields=["parent", "student"],
+	)
+	exited = get_exited_students([row.student for row in members], doc.academic_year, doc.program)
+	if exited:
+		listing = ", ".join(sorted({f"{row.student} ({row.parent})" for row in members if row.student in exited}))
+		frappe.throw(
+			_("These students left (enrollment disabled) but are active in the student groups. Set them inactive, then submit: {0}").format(
+				listing
+			),
+			title=_("Students who left"),
 		)
 
 
