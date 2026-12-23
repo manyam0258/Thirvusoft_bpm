@@ -5,7 +5,9 @@ from collections import Counter, defaultdict
 from frappe import _
 from frappe.utils import cstr, formatdate
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.student_group import TRANSPORT
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import (
+	get_band_group_records,
 	get_band_members,
 	get_current_year,
 	get_enrollments,
@@ -33,17 +35,26 @@ def get_band(enrollment):
 	return enrollment.trip_band or "0"
 
 
-def get_groups_by_class(enrollments, members):
-	"""{(school, program, band): [group]}. A group is of the school and program of most of its members."""
-	classes, bands = defaultdict(Counter), {}
+def get_groups_by_class(year, enrollments, members):
+	"""{(school, program, band): [group]}. A Transport group says its school and program itself, also while
+	it is empty. Any other group is of the school and program of most of its members; a student with two
+	enrollments does not say which one the group is for."""
+	count = Counter(e.student for e in enrollments)
+	classes = defaultdict(Counter)
 	for enrollment in enrollments:
-		for group, band in members.get(enrollment.student, {}).items():
-			classes[group][(enrollment.edu_branch, enrollment.program)] += 1
-			bands[group] = band
+		if count[enrollment.student] == 1:
+			for group in members.get(enrollment.student, {}):
+				classes[group][(enrollment.edu_branch, enrollment.program)] += 1
+
 	groups = defaultdict(list)
-	for group, counts in sorted(classes.items()):
-		school, program = counts.most_common(1)[0][0]
-		groups[(school, program, bands[group])].append(group)
+	for group in sorted(get_band_group_records(year), key=lambda group: group.name):
+		if group.group_based_on == TRANSPORT:
+			school, program = group.custom_edu_branch, group.program
+		elif group.name in classes:
+			school, program = classes[group.name].most_common(1)[0][0]
+		else:
+			continue
+		groups[(school, program, group.band)].append(group.name)
 	return groups
 
 
@@ -62,8 +73,10 @@ def not_in_band_group(days):
 	enrollments = get_enrollments(year)
 	members = get_band_members(year)
 	leaving = get_leaving_students(enrollments)
-	groups = get_groups_by_class(enrollments, members)
+	groups = get_groups_by_class(year, enrollments, members)
+	# Programs that have a band group: one with students of theirs, or an empty Transport group.
 	grouped = {(e.edu_branch, e.program) for e in enrollments if e.student in members}
+	grouped |= {(school, program) for school, program, _band in groups}
 
 	rows, whole_programs = [], defaultdict(list)
 	for enrollment in enrollments:

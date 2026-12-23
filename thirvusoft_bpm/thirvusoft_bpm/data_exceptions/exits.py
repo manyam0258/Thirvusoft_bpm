@@ -7,7 +7,6 @@ from frappe import _
 from frappe.utils import add_days, flt, formatdate, getdate, nowdate
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import (
-	get_current_year,
 	get_fee_accounts,
 	get_transfer_requests,
 	get_unmatched_credit,
@@ -26,7 +25,7 @@ def get_students(names):
 
 
 def get_enrolled_on(names):
-	"""{student: day the latest submitted, enabled enrollment was made}. One made after a Transfer
+	"""{student: time the latest submitted, enabled enrollment was made}. One made after a Transfer
 	Certificate Request means the student is back."""
 	rows = frappe.get_all(
 		"Program Enrollment",
@@ -34,10 +33,11 @@ def get_enrolled_on(names):
 		fields=["student", "creation"],
 		order_by="creation asc",
 	)
-	return {enrollment.student: getdate(enrollment.creation) for enrollment in rows}
+	return {enrollment.student: enrollment.creation for enrollment in rows}
 
 
-def request_row(request, year, problem, students, **kwargs):
+def request_row(request, problem, students, **kwargs):
+	"""No academic year: requests and dues span years."""
 	return row(
 		"Transfer Certificate Request",
 		request.name,
@@ -45,7 +45,6 @@ def request_row(request, year, problem, students, **kwargs):
 		student=request.student,
 		edu_branch=students.get(request.student, {}).get("edu_branch"),
 		since=request.date,
-		academic_year=year,
 		**kwargs,
 	)
 
@@ -61,7 +60,6 @@ def request_row(request, year, problem, students, **kwargs):
 	days=30,
 )
 def request_waiting(days):
-	year = get_current_year()
 	latest_date = getdate(add_days(nowdate(), -days))
 	waiting = [
 		request
@@ -77,11 +75,11 @@ def request_waiting(days):
 			_(request.get("workflow_state") or "Draft"), formatdate(request.date)
 		)
 		enrolled = enrolled_on.get(request.student)
-		if enrolled and enrolled > request.made:
+		if enrolled and enrolled > request.creation:
 			problem += " " + _("The student enrolled again on {0}: cancel this request.").format(
 				formatdate(enrolled)
 			)
-		rows.append(request_row(request, year, problem, students))
+		rows.append(request_row(request, problem, students))
 	return rows
 
 
@@ -96,7 +94,6 @@ def request_waiting(days):
 	how_to_fix="Collect the dues, or clear them with a credit note.",
 )
 def left_with_dues(days):
-	year = get_current_year()
 	# The latest finished request of each student.
 	finished = {
 		request.student: request
@@ -107,7 +104,7 @@ def left_with_dues(days):
 	left = {
 		student: request
 		for student, request in finished.items()
-		if not (student in enrolled_on and enrolled_on[student] > request.made)
+		if not (student in enrolled_on and enrolled_on[student] > request.creation)
 	}
 	if not left:
 		return []
@@ -115,14 +112,25 @@ def left_with_dues(days):
 	students = get_students(left)
 	credit = get_unmatched_credit()
 	rows = []
-	for (student, company), (account, due, customers) in get_outstanding(left).items():
+	for (student, company), (account, due, customers) in sorted(get_outstanding(left).items()):
 		customers.add(students.get(student, {}).get("customer"))
-		due = flt(due - sum(credit.get((customer, account), 0) for customer in customers), 2)
+		for customer in sorted(filter(None, customers)):
+			# Money used here is gone for the next row of the same customer.
+			used = min(credit.get((customer, account), 0), max(due, 0))
+			if used:
+				credit[(customer, account)] -= used
+				due -= used
+		due = flt(due, 2)
 		if due > 1:
-			problem = _("Left, but fees are still due.")
 			rows.append(
 				request_row(
-					left[student], year, problem, students, part=company, company=company, amount=due
+					left[student],
+					_("Left, but fees are still due."),
+					students,
+					key=f"{student}|{company}",  # a later request must not undo an acceptance
+					part=company,
+					company=company,
+					amount=due,
 				)
 			)
 	return rows

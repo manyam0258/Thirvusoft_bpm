@@ -95,7 +95,8 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 		return name
 
 	def enroll(
-		self, student, band="2", program=GRADE, days_ago=100, date_days_ago=None, year=YEAR, **values
+		self, student, band="2", program=GRADE, days_ago=100, date_days_ago=None, year=YEAR, time="10:00:00",
+		**values,
 	):
 		return insert(
 			"Program Enrollment",
@@ -103,7 +104,7 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 			program=program,
 			academic_year=year,
 			enrollment_date=day(days_ago if date_days_ago is None else date_days_ago),
-			creation=f"{day(days_ago)} 10:00:00",
+			creation=f"{day(days_ago)} {time}",
 			trip_band=band,
 			**{"docstatus": 1, **values},
 		).name
@@ -129,19 +130,19 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 			)
 		return name
 
-	def request(self, student, days_ago=10, **values):
+	def request(self, student, days_ago=10, time="10:00:00", **values):
 		return insert(
 			"Transfer Certificate Request",
 			admission_no=student,
-			creation=f"{day(days_ago)} 10:00:00",
+			creation=f"{day(days_ago)} {time}",
 			**values,
 		).name
 
-	def invoice(self, student, amount, company=COMPANY, account=FEES, docstatus=1):
+	def invoice(self, student, amount, company=COMPANY, account=FEES, docstatus=1, customer=None):
 		insert(
 			"Sales Invoice",
 			student=student,
-			customer=student.replace("-S", "-C"),
+			customer=customer or student.replace("-S", "-C"),
 			company=company,
 			debit_to=account,
 			outstanding_amount=amount,
@@ -174,10 +175,22 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 	def test_no_started_year_fails(self):
 		frappe.db.delete("Academic Year", {"year_start_date": ["<=", nowdate()]})
 		message = "No Academic Year has started. Set the start and end dates of the Academic Years."
-		for code in CODES:
+		for code in CODES[:5]:
 			with self.subTest(code=code):
 				self.assertRaisesRegex(frappe.ValidationError, message, self.find, code)
 		frappe.clear_messages()
+
+	def test_transfer_certificate_checks_need_no_academic_year(self):
+		student = self.student()
+		name = self.request(student, days_ago=40, docstatus=0)
+		certificate = self.request(self.student(), docstatus=1)
+		self.invoice("_EXC-S2", 100)
+		frappe.db.delete("Academic Year")
+
+		self.assertEqual([(row.reference_name, row.academic_year) for row in self.find("T1")], [(name, None)])
+		self.assertEqual(
+			[(row.reference_name, row.academic_year) for row in self.find("T2")], [(certificate, None)]
+		)
 
 	def test_enrollments_of_the_year(self):
 		kept = self.student()
@@ -290,7 +303,7 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 		tb0 = self.student()
 		self.enroll(tb0, band="")
 		self.group("_EXC II-TB2", [member], inactive=[inactive])
-		self.group("_EXC II transport", [member], based_on="Transport", custom_transport_band="2")
+		self.transport_group("_EXC II transport", [member])
 		self.group("_EXC II1-TB2", [late])
 		self.group("_EXC II-TB0", [tb0])
 		self.group("_EXC II-TB4", [member], disabled=1)
@@ -353,6 +366,55 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 			(row.reference_doctype, row.student, row.edu_branch, row.since, row.academic_year),
 			("Program", None, SCHOOL, day(70), YEAR),
 		)
+
+	def transport_group(self, name, students=(), band="2", school=SCHOOL, program=GRADE):
+		return self.group(
+			name,
+			list(students),
+			based_on="Transport",
+			custom_transport_band=band,
+			custom_edu_branch=school,
+			program=program,
+		)
+
+	def test_e1_names_an_empty_transport_group(self):
+		member, missing, only_empty = self.student(), self.student(), self.student()
+		self.enroll(member, band="3")
+		name = self.enroll(missing)
+		kg_name = self.enroll(only_empty, program=KG)
+		self.group("_EXC II-TB3", [member])
+		self.transport_group("_EXC empty II")
+		# A program whose only band group is still empty has a group: rows per student.
+		self.transport_group("_EXC empty KG", program=KG, band="4")
+		self.transport_group("_EXC other school", school=OTHER_SCHOOL)
+
+		start = "Enrolled in {0}, band 2, but in no band group. "
+		self.assertEqual(
+			self.problems("E1"),
+			{
+				name: start.format(GRADE) + "Add the student to _EXC empty II.",
+				kg_name: start.format(KG) + "No group for band 2 exists yet.",
+			},
+		)
+
+	def test_e1_transport_group_is_of_the_class_written_on_it(self):
+		there, missing = self.student(OTHER_SCHOOL), self.student()
+		self.enroll(there)
+		name = self.enroll(missing)
+		self.transport_group("_EXC II transport", [there])  # its only member is of another school
+
+		self.assertIn("Add the student to _EXC II transport.", self.problems("E1")[name])
+
+	def test_e1_students_with_two_enrollments_do_not_class_a_group(self):
+		member, twice_a, twice_b, missing = (self.student() for _ in range(4))
+		self.enroll(member)
+		for student in (twice_a, twice_b):
+			self.enroll(student, program=KG)
+			self.enroll(student, program=KG, time="11:00:00")
+		name = self.enroll(missing)
+		self.group("_EXC II-TB2", [member, twice_a, twice_b])
+
+		self.assertIn("Add the student to _EXC II-TB2.", self.problems("E1")[name])
 
 	# ------------------------------------------------------------ E2
 
@@ -419,6 +481,35 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 			(row.reference_doctype, row.student, row.edu_branch, row.since, row.academic_year),
 			("Program Enrollment", grouped, SCHOOL, day(12), YEAR),
 		)
+
+	def test_e3_with_two_enrollments(self):
+		left, came_back = self.student(), self.student()
+		first = self.enroll(left, days_ago=100)
+		second = self.enroll(left, days_ago=50, program=KG)
+		self.enroll(came_back, days_ago=100)
+		self.enroll(came_back, days_ago=5, program=KG)
+		self.request(left, days_ago=20)
+		self.request(came_back, days_ago=20)
+
+		self.assertEqual(set(self.problems("E3")), {first, second})
+
+	def test_enrolled_on_the_day_of_the_request(self):
+		before, after = self.student(), self.student()
+		before_name = self.enroll(before, days_ago=40, time="09:00:00")
+		self.enroll(after, days_ago=40, time="11:00:00")
+		before_request = self.request(before, days_ago=40)
+		after_request = self.request(after, days_ago=40)
+
+		self.assertEqual(set(self.problems("E3")), {before_name})
+		problems = self.problems("T1")
+		self.assertNotIn("enrolled again", problems[before_request])
+		self.assertIn(f"The student enrolled again on {formatdate(day(40))}", problems[after_request])
+
+		for name in (before_request, after_request):
+			frappe.db.set_value("Transfer Certificate Request", name, "docstatus", 1)
+		self.invoice(before, 100)
+		self.invoice(after, 100)
+		self.assertEqual(set(self.problems("T2")), {before_request})
 
 	# ------------------------------------------------------------ E4
 
@@ -501,7 +592,7 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 		row = rows[second]
 		self.assertEqual(
 			(row.reference_doctype, row.student, row.edu_branch, row.since, row.academic_year),
-			("Transfer Certificate Request", by_date, SCHOOL, day(45), YEAR),
+			("Transfer Certificate Request", by_date, SCHOOL, day(45), None),
 		)
 		self.assertEqual(set(self.problems("T1", days=45)), {second, third})
 
@@ -553,7 +644,7 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 		self.assertEqual(row.problem, "Left, but fees are still due.")
 		self.assertEqual(
 			(row.reference_doctype, row.part, row.student, row.edu_branch, row.since, row.academic_year),
-			("Transfer Certificate Request", COMPANY, due, SCHOOL, day(40), YEAR),
+			("Transfer Certificate Request", COMPANY, due, SCHOOL, day(40), None),
 		)
 
 	def test_t2_enrollment_before_the_request_or_not_active_does_not_clear(self):
@@ -565,6 +656,67 @@ class TestEnrollmentAndExitChecks(FrappeTestCase):
 		self.invoice(student, 100)
 
 		self.assertEqual(set(self.problems("T2")), {name})
+
+	def test_t2_acceptance_survives_a_second_finished_request(self):
+		student = self.student()
+		first = self.request(student, days_ago=40, docstatus=1)
+		self.invoice(student, 500)
+		register.run_checks(["T2"])
+		(row,) = frappe.get_all("Data Exception", filters={"exception_check": "T2"}, pluck="name")
+		register.accept(row, "_EXC agreed")
+
+		second = self.request(student, days_ago=5, tcr_status="Closed")
+		register.run_checks(["T2"])
+
+		self.assertEqual(
+			frappe.get_all(
+				"Data Exception",
+				filters={"exception_check": "T2"},
+				fields=["name", "status", "reference_name"],
+			),
+			[{"name": row, "status": "Accepted", "reference_name": second}],
+		)
+		self.assertNotEqual(first, second)
+
+	def test_t2_credit_is_used_once(self):
+		first, second = self.student(), self.student()
+		shared = "_EXC-SHARED"
+		for student in (first, second):
+			frappe.db.set_value("Student", student, "customer", shared)
+		first_request = self.request(first, docstatus=1)
+		second_request = self.request(second, docstatus=1)
+		self.invoice(second, 500, customer=shared)
+		self.invoice(first, 300, customer=shared)
+		insert(
+			"Payment Ledger Entry",
+			party_type="Customer",
+			party=shared,
+			account=FEES,
+			amount=-400,
+			against_voucher_type="Payment Entry",
+		)
+
+		# The first student uses 300 of the 400, the second the rest.
+		self.assertEqual(
+			[(row.reference_name, row.amount) for row in self.find("T2")], [(second_request, 400)]
+		)
+		self.assertNotIn(first_request, self.problems("T2"))
+
+	def test_t2_invoice_customer_differs_from_the_students(self):
+		student = self.student()
+		name = self.request(student, docstatus=1)
+		self.invoice(student, 500, customer="_EXC-OTHER")
+		for party, amount in (("_EXC-OTHER", -200), ("_EXC-C1", -100)):
+			insert(
+				"Payment Ledger Entry",
+				party_type="Customer",
+				party=party,
+				account=FEES,
+				amount=amount,
+				against_voucher_type="Payment Entry",
+			)
+
+		self.assertEqual([(row.reference_name, row.amount) for row in self.find("T2")], [(name, 200)])
 
 	# ------------------------------------------------------------ through the register
 

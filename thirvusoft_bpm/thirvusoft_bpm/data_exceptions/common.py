@@ -33,7 +33,8 @@ def get_current_year():
 
 def get_enrollments(year):
 	"""Submitted, not disabled enrollments of enabled students, oldest first. `made` is the day the record
-	was made; `joined` the day the student joined, the earlier of that and the enrollment date."""
+	was made (`created` with the time); `joined` the day the student joined, the earlier of `made` and the
+	enrollment date."""
 	rows = frappe.db.sql(
 		"""
 		select pe.name, pe.student, pe.program, pe.trip_band, pe.enrollment_date, pe.creation,
@@ -47,29 +48,32 @@ def get_enrollments(year):
 		as_dict=True,
 	)
 	for row in rows:
-		row.made = getdate(row.pop("creation"))
+		row.created = row.pop("creation")
+		row.made = getdate(row.created)
 		enrolled = row.pop("enrollment_date")
 		row.joined = min(getdate(enrolled), row.made) if enrolled else row.made
 	return rows
 
 
-def get_band_groups(year):
-	"""{group: band} of the enabled Student Groups of the year that have a transport band."""
+def get_band_group_records(year):
+	"""The enabled Student Groups of the year that have a transport band, with it as `band`."""
 	groups = frappe.get_all(
 		"Student Group",
 		filters={"academic_year": year, "disabled": 0},
-		fields=["name", "group_based_on", "custom_transport_band"],
+		fields=["name", "group_based_on", "custom_transport_band", "custom_edu_branch", "program"],
 	)
-	bands = {}
 	for group in groups:
 		if group.group_based_on == TRANSPORT:
-			band = group.custom_transport_band
+			group.band = group.custom_transport_band
 		else:
 			match = BAND_IN_NAME.search(group.name)
-			band = match and match.group(1)
-		if band:
-			bands[group.name] = band
-	return bands
+			group.band = match and match.group(1)
+	return [group for group in groups if group.band]
+
+
+def get_band_groups(year):
+	"""{group: band} of the year's band groups."""
+	return {group.name: group.band for group in get_band_group_records(year)}
 
 
 def get_band_members(year):
@@ -119,17 +123,18 @@ def get_transfer_requests(**filters):
 def get_leaving_students(enrollments):
 	"""{student: request}: the latest Transfer Certificate Request made since the student's enrollment whose
 	leaving date is not in the future. An older request does not count: the student came back."""
-	made = {}
+	enrolled = {}
 	for enrollment in enrollments:
-		made[enrollment.student] = max(enrollment.made, made.get(enrollment.student, enrollment.made))
-	if not made:
+		student = enrollment.student
+		enrolled[student] = max(enrollment.created, enrolled.get(student, enrollment.created))
+	if not enrolled:
 		return {}
 
 	today = getdate(nowdate())
 	return {
 		request.student: request
-		for request in get_transfer_requests(admission_no=["in", list(made)])
-		if request.made >= made[request.student]
+		for request in get_transfer_requests(admission_no=["in", list(enrolled)])
+		if request.creation >= enrolled[request.student]
 		and (not request.expected_date_of_leaving or request.expected_date_of_leaving <= today)
 	}
 
