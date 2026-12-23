@@ -59,6 +59,9 @@ class TestDataExceptions(FrappeTestCase):
 	def tearDown(self):
 		frappe.set_user("Administrator")
 		frappe.db.rollback(save_point="exc_test")
+		# Error Log is a MyISAM table: the rollback keeps the rows of the failing checks.
+		titles = [f"Data Exception Check {code} failed" for code in (FIRST, SECOND)]
+		frappe.db.delete("Error Log", {"method": ["in", titles]})
 
 	# ------------------------------------------------------------ helpers
 
