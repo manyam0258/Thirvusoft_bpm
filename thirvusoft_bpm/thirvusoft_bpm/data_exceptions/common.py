@@ -1,13 +1,16 @@
-"""Queries the checks share: the academic year, enrollments, band groups, students who are leaving, and
-money. A "band group" is a Student Group of one transport band; the bill run bills its students."""
+"""Queries the checks share: academic years, enrollments, band groups, students who are leaving, student
+invoices and money. A "band group" is a Student Group of one transport band; the bill run bills its
+students. A "term bill" is a tuition invoice of one of the three installments on the fee account."""
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, nowdate
+from frappe.utils import add_days, getdate, nowdate
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import FULL_YEAR  # noqa: F401  (for the checks)
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import TERM_INSTALLMENTS as TERMS
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.student_group import BANDS, TRANSPORT
 
 # Band groups made before Transport groups carry the band in their name: ...-TB2, ...-TB2-1.
@@ -26,6 +29,31 @@ def get_current_year():
 	if not year:
 		frappe.throw(_("No Academic Year has started. Set the start and end dates of the Academic Years."))
 	return year
+
+
+def get_years_to_check(code):
+	"""The current year, and every year that still has Open or Accepted rows of the check: the rows of a
+	finished year must not be closed just because the year ended."""
+	with_rows = frappe.get_all(
+		"Data Exception",
+		filters={"exception_check": code, "status": ["in", ["Open", "Accepted"]]},
+		pluck="academic_year",
+		distinct=True,
+	)
+	years = frappe.get_all("Academic Year", filters={"name": ["in", list(filter(None, with_rows))]}, pluck="name")
+	return sorted({get_current_year(), *years})
+
+
+def get_year_window(year):
+	"""(start, end) of the days that count as this year. Years overlap by some days: those belong to the
+	year that started earlier."""
+	start, end = frappe.db.get_value("Academic Year", year, ["year_start_date", "year_end_date"])
+	earlier = frappe.get_all(
+		"Academic Year", filters={"year_start_date": ["<", start]}, pluck="year_end_date"
+	)
+	if earlier := list(filter(None, earlier)):
+		start = max(start, getdate(add_days(max(earlier), 1)))
+	return start, end
 
 
 # ------------------------------------------------------------------ enrollments and groups
@@ -88,6 +116,143 @@ def get_band_members(year):
 		):
 			members[row.student][row.parent] = bands[row.parent]
 	return dict(members)
+
+
+def get_edu_branches(students):
+	"""{student: edu_branch}."""
+	if not students:
+		return {}
+	rows = frappe.get_all(
+		"Student", filters={"name": ["in", list(students)]}, fields=["name", "edu_branch"]
+	)
+	return {student.name: student.edu_branch for student in rows}
+
+
+# ------------------------------------------------------------------ student invoices
+
+
+def get_student_invoices(year):
+	"""Draft and submitted student invoices of the year, returns included: those of the year's Fee
+	Schedules, and manual ones posted inside the year's days."""
+	start, end = get_year_window(year)
+	return frappe.db.sql(
+		"""
+		select si.name, si.student, si.customer, si.company, si.docstatus, si.is_return, si.posting_date,
+			si.creation, si.custom_installment_type, si.grand_total, si.outstanding_amount, si.debit_to,
+			si.fee_schedule, fs.program, fs.fee_structure,
+			fs.custom_installment_type as schedule_installment_type
+		from `tabSales Invoice` si
+		left join `tabFee Schedule` fs on fs.name = si.fee_schedule
+		where si.docstatus < 2 and ifnull(si.student, '') != ''
+			and (fs.academic_year = %(year)s
+				or (ifnull(si.fee_schedule, '') = '' and si.posting_date between %(start)s and %(end)s))
+		order by si.posting_date, si.creation, si.name
+		""",
+		{"year": year, "start": start, "end": end},
+		as_dict=True,
+	)
+
+
+def get_cancelled_by_credit_note(names):
+	"""The invoices of `names` that submitted credit notes take back (at least 99%). A smaller credit note
+	is a correction."""
+	if not names:
+		return set()
+	rows = frappe.db.sql(
+		"""
+		select si.name
+		from `tabSales Invoice` si
+		join `tabSales Invoice` cn on cn.return_against = si.name and cn.is_return = 1 and cn.docstatus = 1
+		where si.name in %(names)s and si.grand_total > 0
+		group by si.name, si.grand_total
+		having sum(abs(cn.grand_total)) >= 0.99 * si.grand_total
+		""",
+		{"names": tuple(names)},
+	)
+	return {name for (name,) in rows}
+
+
+def get_tuition_items():
+	"""The items that make an invoice a school fee bill: the largest component of every submitted term Fee
+	Structure, also without its class suffix (manual invoices use plain "Tuition")."""
+	rows = frappe.db.sql(
+		"""
+		select c.parent, c.item, c.fees_category
+		from `tabFee Component` c
+		join `tabFee Structure` s on s.name = c.parent
+		where c.parenttype = 'Fee Structure' and s.docstatus = 1 and s.custom_installment in %(terms)s
+		order by c.parent, c.amount desc, c.idx
+		""",
+		{"terms": TERMS},
+		as_dict=True,
+	)
+	largest = {}
+	for row in rows:
+		largest.setdefault(row.parent, row.item or row.fees_category)
+	items = set(filter(None, largest.values()))
+	return items | {item.rsplit(" - ", 1)[0] for item in items}
+
+
+def get_term_bills(year, invoices=None):
+	"""{student: [invoice]}: the term bills of the year, drafts included. `invoices`: those of
+	get_student_invoices(year), when the caller has them already."""
+	accounts = get_fee_accounts()
+	candidates = [
+		invoice
+		for invoice in (get_student_invoices(year) if invoices is None else invoices)
+		if not invoice.is_return and invoice.debit_to == accounts.get(invoice.company)
+	]
+	items = get_tuition_items()
+	if not candidates or not items:
+		return {}
+	names = [invoice.name for invoice in candidates]
+	tuition = set(
+		frappe.get_all(
+			"Sales Invoice Item",
+			filters={"parenttype": "Sales Invoice", "parent": ["in", names], "item_code": ["in", list(items)]},
+			pluck="parent",
+		)
+	)
+	cancelled = get_cancelled_by_credit_note(tuition)
+
+	bills = defaultdict(list)
+	for invoice in candidates:
+		if invoice.name in tuition and invoice.name not in cancelled:
+			bills[invoice.student].append(invoice)
+	return dict(bills)
+
+
+def most_common(values):
+	"""The most frequent value; of equally frequent ones the smallest, so that every run says the same."""
+	count = Counter(values)
+	return min(count, key=lambda value: (-count[value], value))
+
+
+def get_term_runs(year, enrollments, bills=None):
+	"""{(edu_branch, program): {installment: {date, company}}}: the installments billed for a class. One
+	counts as billed when at least half of its enrolled students have a submitted bill of that type from a
+	Fee Schedule."""
+	if bills is None:
+		bills = get_term_bills(year)
+	classes = defaultdict(set)
+	for enrollment in enrollments:
+		classes[(enrollment.edu_branch, enrollment.program)].add(enrollment.student)
+
+	runs = defaultdict(dict)
+	for key, students in classes.items():
+		for installment in TERMS:
+			billed = [
+				bill
+				for student in students
+				for bill in bills.get(student, [])
+				if bill.docstatus == 1 and bill.fee_schedule and bill.custom_installment_type == installment
+			]
+			if not billed or len({bill.student for bill in billed}) * 2 < len(students):
+				continue
+			date = most_common(getdate(bill.posting_date) for bill in billed)
+			company = most_common(bill.company for bill in billed if getdate(bill.posting_date) == date)
+			runs[key][installment] = frappe._dict(date=date, company=company)
+	return dict(runs)
 
 
 # ------------------------------------------------------------------ students who leave
