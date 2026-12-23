@@ -12,6 +12,7 @@ from unittest.mock import patch
 import frappe
 from frappe.handler import is_valid_http_method
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils.synchronization import LockTimeoutError
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import register, registry, setup
 
@@ -156,14 +157,14 @@ class TestDataExceptions(FrappeTestCase):
 			("Open", "Problem A", "Billing", "High", "_EXC Student", 100),
 		)
 		self.assertEqual(row.row_key, f"{FIRST}|Edu Branch|_EXC-A|")
-		self.assertEqual(row.first_seen, row.last_seen)
+		self.assertEqual(row.first_found, row.last_found)
 
 		result = self.run_first(make_row(problem="Changed", student=STUDENT, amount=250, since="2023-05-01"))
 		self.assertEqual((result.new, result.closed, result.open), (0, 0, 1))
 		again = self.only_row()
 		self.assertEqual((again.name, again.problem, again.amount), (row.name, "Changed", 250))
-		self.assertEqual(again.first_seen, row.first_seen)
-		self.assertGreater(again.last_seen, row.last_seen)
+		self.assertEqual(again.first_found, row.first_found)
+		self.assertGreater(again.last_found, row.last_found)
 
 		frappe.db.set_value("Data Exception Check", FIRST, "severity", "Low")
 		self.run_first(make_row(problem="Changed", student=STUDENT, amount=250, since="2023-05-01"))
@@ -172,6 +173,26 @@ class TestDataExceptions(FrappeTestCase):
 		self.assertEqual(self.check_value(FIRST, "open_count"), 1)
 		self.assertTrue(self.check_value(FIRST, "last_run"))
 		self.assertFalse(self.check_value(FIRST, "last_error"))
+
+	def test_default_company_is_not_filled_in(self):
+		"""An exception without a company is nobody's in particular, not the default company's."""
+		if not frappe.db.exists("Company", "_EXC Company"):
+			frappe.get_doc(
+				{"doctype": "Company", "name": "_EXC Company", "company_name": "_EXC Company"}
+			).db_insert()
+		frappe.db.set_default("company", "_EXC Company")
+		self.assertEqual(frappe.new_doc("Data Exception").company, "_EXC Company")  # what Frappe does
+		self.run_first(make_row())
+		self.assertFalse(self.only_row().company)
+
+	def test_every_field_can_be_listed(self):
+		"""Frappe silently drops a field from a list when its name contains, for example, "_seen"."""
+		self.run_first(make_row())
+		for doctype in ("Data Exception", "Data Exception Check"):
+			meta = frappe.get_meta(doctype)
+			fields = [df.fieldname for df in meta.fields if df.fieldname in meta.get_valid_columns()]
+			row = frappe.get_list(doctype, fields=fields, limit=1)[0]
+			self.assertEqual(set(fields), set(row))
 
 	def test_part_and_key_and_duplicates(self):
 		self.run_first(
@@ -207,7 +228,7 @@ class TestDataExceptions(FrappeTestCase):
 		self.assertEqual(result.open, 1)
 		again = self.only_row()
 		self.assertEqual((again.name, again.status, again.closed_on), (first.name, "Open", None))
-		self.assertGreater(again.first_seen, first.first_seen)
+		self.assertGreater(again.first_found, first.first_found)
 		self.assertIn("Found again.", self.comments(again.name))
 
 	def test_accepted_stays_reopens_on_higher_amount_and_closes_when_gone(self):
@@ -486,3 +507,43 @@ class TestDataExceptions(FrappeTestCase):
 		with patch.object(frappe.local, "request", frappe._dict(method="GET"), create=True):
 			for action in (register.accept, register.reopen, register.check_again, register.check_now):
 				self.assertRaises(frappe.PermissionError, is_valid_http_method, action)
+
+	@contextmanager
+	def busy_check(self, code):
+		"""The lock of one check is held by another run."""
+		real = register.filelock
+
+		@contextmanager
+		def lock(name, **kwargs):
+			if name == f"data_exception_{code}":
+				raise LockTimeoutError("busy")
+			with real(name, **kwargs):
+				yield
+
+		with patch.object(register, "filelock", lock):
+			yield
+
+	def test_busy_check_is_not_a_failure(self):
+		self.run_first(make_row())
+		last_run = self.check_value(FIRST, "last_run")
+		self.found[SECOND] = [make_row()]
+		with self.busy_check(FIRST), patch.object(register, "note_failure") as note_failure:
+			results = register.run_checks([FIRST, SECOND])
+		note_failure.assert_not_called()
+		self.assertIsNone(results[FIRST])
+		self.assertEqual(results[SECOND].new, 1)
+		self.assertFalse(self.check_value(FIRST, "last_error"))
+		self.assertEqual(self.check_value(FIRST, "last_run"), last_run)
+		self.assertEqual(self.only_row().status, "Open")
+
+	def test_check_again_while_the_check_is_running(self):
+		self.run_first(make_row())
+		name = self.only_row().name
+		with self.busy_check(FIRST):
+			self.assertRaisesRegex(
+				frappe.ValidationError,
+				r"^This check is running right now\. Try again in a minute\.$",
+				register.check_again,
+				name,
+			)
+		self.assertFalse(self.check_value(FIRST, "last_error"))

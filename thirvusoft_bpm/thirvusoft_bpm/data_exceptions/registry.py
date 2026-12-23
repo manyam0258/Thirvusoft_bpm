@@ -8,7 +8,7 @@ import frappe
 
 AREAS = ("Enrollment", "Billing", "Payments", "Transfer Certificate", "System")
 # The names of the modules in this package that define checks.
-CHECK_MODULES = ("enrollment", "exits", "billing", "payments")
+CHECK_MODULES = ("enrollment", "exits", "billing", "payments", "system")
 
 
 @dataclass(frozen=True)

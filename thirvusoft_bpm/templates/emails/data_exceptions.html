@@ -1,0 +1,36 @@
+{% if areas %}
+<table class="exceptions" border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse;">
+	<tr>
+		<th align="left">{{ _("Check") }}</th>
+		<th align="right">{{ _("New") }}</th>
+		<th align="right">{{ _("Open") }}</th>
+		<th align="right">{{ _("Oldest (days)") }}</th>
+		<th align="right">{{ _("Amount") }}</th>
+	</tr>
+	{% for area, lines in areas %}
+	<tr>
+		<th align="left" colspan="5">{{ _(area) }}</th>
+	</tr>
+	{% for line in lines %}
+	<tr>
+		<td><a href="{{ line.url | e }}">{{ _(line.title) | e }}</a></td>
+		<td align="right">{{ line.new }}</td>
+		<td align="right">{{ line.open }}</td>
+		<td align="right">{{ line.oldest }}</td>
+		<td align="right">{{ line.amount }}</td>
+	</tr>
+	{% endfor %}
+	{% endfor %}
+</table>
+{% endif %}
+
+{% if failed %}
+<p>{{ _("These checks could not run:") }}</p>
+<ul>
+	{% for title in failed %}
+	<li>{{ _(title) | e }}</li>
+	{% endfor %}
+</ul>
+{% endif %}
+
+<p><a class="btn btn-primary" href="{{ list_url | e }}">{{ _("Open the list") }}</a></p>

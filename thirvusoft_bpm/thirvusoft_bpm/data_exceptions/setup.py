@@ -7,6 +7,13 @@ from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import registry
 
 def after_migrate():
 	sync_checks()
+	save_default_settings()
+
+
+def save_default_settings():
+	"""A Single that was never saved has no defaults in the database. What staff saved stays."""
+	if not frappe.db.get_singles_dict("Data Exception Settings"):
+		frappe.get_single("Data Exception Settings").save(ignore_permissions=True)
 
 
 def sync_checks():

@@ -288,6 +288,11 @@ permission_query_conditions = {
 has_permission = {
     "Data Exception": "thirvusoft_bpm.thirvusoft_bpm.data_exceptions.register.has_permission",
 }
+scheduler_events = {
+    "cron": {
+        "0 6 * * *": ["thirvusoft_bpm.thirvusoft_bpm.data_exceptions.digest.morning_run"],
+    },
+}
 ignore_links_on_delete = ["Data Exception"]
 
 # hooks.py

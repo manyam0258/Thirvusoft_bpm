@@ -6,7 +6,7 @@ from contextlib import contextmanager
 import frappe
 from frappe import _
 from frappe.utils import cstr, flt, format_datetime, getdate, now_datetime, sanitize_html
-from frappe.utils.synchronization import filelock
+from frappe.utils.synchronization import LockTimeoutError, filelock
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import registry
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.setup import sync_checks
@@ -97,6 +97,8 @@ def run_checks(codes=None):
 	for code in frappe.get_all("Data Exception Check", filters=filters, pluck="name", order_by="name asc"):
 		try:
 			results[code] = run_check(code)
+		except LockTimeoutError:
+			results[code] = None  # another run is doing the work: not a failure
 		except Exception:
 			note_failure(code)
 			results[code] = None
@@ -145,11 +147,11 @@ def save_rows(code, rows):
 			insert_row(code, key, values, now)
 			new += 1
 		elif old.status == "Closed":
-			update_row(old.name, values, status="Open", first_seen=now, last_seen=now, closed_on=None,
+			update_row(old.name, values, status="Open", first_found=now, last_found=now, closed_on=None,
 				**NOT_ACCEPTED)  # fmt: skip
 			add_comment(old.name, _("Found again."))
 		elif old.status == "Accepted" and flt(row.amount) > flt(old.accepted_amount) + 1:
-			update_row(old.name, values, status="Open", last_seen=now, **NOT_ACCEPTED)
+			update_row(old.name, values, status="Open", last_found=now, **NOT_ACCEPTED)
 			add_comment(
 				old.name,
 				_("Opened again: the amount rose from {0} to {1} after it was accepted.").format(
@@ -157,13 +159,13 @@ def save_rows(code, rows):
 				),
 			)
 		elif any(comparable(field, old[field]) != comparable(field, values[field]) for field in VALUE_FIELDS):
-			update_row(old.name, values, last_seen=now)
+			update_row(old.name, values, last_found=now)
 		else:
 			unchanged.append(old.name)
 
 	table = frappe.qb.DocType("Data Exception")
 	if unchanged:
-		frappe.qb.update(table).set(table.last_seen, now).where(table.name.isin(unchanged)).run()
+		frappe.qb.update(table).set(table.last_found, now).where(table.name.isin(unchanged)).run()
 	gone = [row.name for key, row in existing.items() if key not in found and row.status != "Closed"]
 	close(gone, now)
 
@@ -206,13 +208,14 @@ def insert_row(code, key, values, now):
 			"exception_check": code,
 			"row_key": key,
 			"status": "Open",
-			"first_seen": now,
-			"last_seen": now,
+			"first_found": now,
+			"last_found": now,
 			**values,
 		}
 	)
 	doc.flags.from_register = True
 	doc.flags.ignore_links = True  # the reported record, or what it points to, may be gone
+	doc.dont_update_if_missing = list(values)  # else Frappe fills an empty company with the user's default
 	doc.insert(ignore_permissions=True)
 
 
@@ -288,6 +291,8 @@ def check_again(name):
 	doc = get_rows_to_change(name, for_update=False)[0]
 	try:
 		run_check(doc.exception_check)
+	except LockTimeoutError:
+		frappe.throw(_("This check is running right now. Try again in a minute."))
 	except Exception:
 		note_failure(doc.exception_check)
 		frappe.throw(_("The check could not run. See Error Log."))
