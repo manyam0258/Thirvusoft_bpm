@@ -48,6 +48,8 @@ def find_applicant(registration_no):
 
 
 def create_applicant(data, school, settings):
+	if not data.get("name"):
+		frappe.throw(_("The registration has no child's name."))
 	applicant = frappe.new_doc("Student Applicant")
 	applicant.update(
 		{
@@ -57,9 +59,9 @@ def create_applicant(data, school, settings):
 			"custom_edu_branch": school.edu_branch,
 			"custom_company": school.company,
 			"application_status": "Applied",
-			"program": find_program(data["grade"]),
+			"program": find_program(data.get("grade")),
 			"academic_year": find_academic_year(data["year"]),
-			"date_of_birth": data["dob"],
+			"date_of_birth": data.get("dob"),
 			"gender": frappe.db.exists("Gender", data.get("gender") or "") or None,
 			"custom_registration_fee": flt(data.get("fee")),
 			"custom_registration_payment_id": data.get("razorpayPaymentId"),
@@ -71,7 +73,8 @@ def create_applicant(data, school, settings):
 		}
 	)
 	applicant.custom_registered_on = get_registered_on(data)
-	applicant.application_date = applicant.custom_registered_on.date()
+	if applicant.custom_registered_on:
+		applicant.application_date = applicant.custom_registered_on.date()
 	for parent in ("father", "mother"):
 		for field, website_field in PARENT_FIELDS.items():
 			applicant.set(f"custom_{parent}_{field}", short(data.get(f"{parent}s{website_field}")))
@@ -141,8 +144,11 @@ def find_academic_year(year):
 
 
 def get_registered_on(data):
-	"""When the fee was paid, or the date of a registration from before the fee. The website sends UTC."""
-	moment = get_datetime((data.get("paidAt") or data["date"]).replace("Z", "+00:00"))
+	"""When the fee was paid, or the date of a registration without a fee. The website sends UTC."""
+	sent = data.get("paidAt") or data.get("date")
+	if not sent:
+		return None
+	moment = get_datetime(sent.replace("Z", "+00:00"))
 	return convert_utc_to_system_timezone(moment.replace(tzinfo=None)).replace(tzinfo=None, microsecond=0)
 
 

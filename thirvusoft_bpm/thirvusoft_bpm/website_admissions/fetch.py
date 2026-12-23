@@ -117,9 +117,9 @@ def store(data, school):
 		{
 			"doctype": REGISTRATION,
 			"registration_no": data["registrationNumber"],
-			"child_name": short(data["name"]),
+			"child_name": short(data.get("name")) or data["registrationNumber"],
 			"edu_branch": school,
-			"grade": short(data["grade"]),
+			"grade": short(data.get("grade")),
 			"admission_year": data["year"],
 			"registered_on": get_registered_on(data),
 			"submission_id": data["submissionId"],

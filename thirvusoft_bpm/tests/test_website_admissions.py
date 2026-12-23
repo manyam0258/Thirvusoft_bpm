@@ -282,6 +282,22 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		self.assertEqual(self.get(2).status, "Created")
 		self.assertIn("1 applicants created", frappe.db.get_single_value(SETTINGS, "last_fetch_result"))
 
+	def test_incomplete_registration_does_not_block_the_next_ones(self):
+		nothing = dict.fromkeys(("date", "paidAt", "dob", "gender", "address", "fathersName", "answers"))
+		self.website.registrations = [
+			registration(1, **nothing),
+			registration(2, **nothing, name=None),
+			registration(3, **nothing, grade=None),
+			registration(4),
+		]
+		fetch.run()
+		self.assertFalse(self.applicant(1).date_of_birth)
+		self.assertFalse(self.get(1).registered_on)
+		self.assertEqual(self.get(2).child_name, f"{SCHOOL}-{YEAR}-002")
+		self.assertEqual(self.get(2).message, "The registration has no child's name.")
+		self.assertEqual(self.get(3).status, "Needs Attention")
+		self.assertEqual(self.get(4).status, "Created")
+
 	def test_all_or_nothing(self):
 		self.website.registrations = [registration(1)]
 		logs = {"reference_doctype": REGISTRATION}
