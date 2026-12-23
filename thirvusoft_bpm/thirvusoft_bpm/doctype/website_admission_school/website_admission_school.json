@@ -7,7 +7,10 @@
  "field_order": [
   "edu_branch",
   "company",
-  "enabled"
+  "enabled",
+  "admit",
+  "student_email",
+  "virtual_account"
  ],
  "fields": [
   {
@@ -17,7 +20,8 @@
    "in_list_view": 1,
    "label": "School",
    "options": "Edu Branch",
-   "reqd": 1
+   "reqd": 1,
+   "columns": 2
   },
   {
    "fieldname": "company",
@@ -25,19 +29,46 @@
    "in_list_view": 1,
    "label": "Company",
    "options": "Company",
-   "reqd": 1
+   "reqd": 1,
+   "columns": 2
   },
   {
    "default": "0",
    "fieldname": "enabled",
    "fieldtype": "Check",
    "in_list_view": 1,
-   "label": "Fetch"
+   "label": "Fetch",
+   "columns": 1
+  },
+  {
+   "columns": 1,
+   "default": "0",
+   "description": "Shows the button Admit on approved applicants of this school.",
+   "fieldname": "admit",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Admit"
+  },
+  {
+   "columns": 2,
+   "description": "Proposed when a child is admitted. {#} becomes the admission number: name{#}@school.example",
+   "fieldname": "student_email",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Student Email"
+  },
+  {
+   "columns": 2,
+   "description": "Proposed when a child is admitted. {####} becomes the admission number with four digits: ABC{####}",
+   "fieldname": "virtual_account",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Virtual Account"
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-24 09:00:00.000000",
+ "modified": "2026-12-24 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Thirvusoft Bpm",
  "name": "Website Admission School",

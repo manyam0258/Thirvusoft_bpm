@@ -1,4 +1,4 @@
-"""ADM-02: small helpers for text from the school's website."""
+"""ADM-02: small helpers for the texts and numbers of admissions."""
 
 import re
 
@@ -13,3 +13,8 @@ def parse_number(text):
 
 def short(value):
 	return " ".join(str(value or "").split())[:LINE]
+
+
+def fill_number(pattern, number):
+	"""Like Frappe's own number series: "ABC{####}" and 42 give "ABC0042", "abc{#}" gives "abc42"."""
+	return re.sub(r"\{(#+)\}", lambda place: str(number).zfill(len(place[1])), pattern or "")
