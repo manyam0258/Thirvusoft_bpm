@@ -291,6 +291,8 @@ has_permission = {
 scheduler_events = {
     "cron": {
         "0 6 * * *": ["thirvusoft_bpm.thirvusoft_bpm.data_exceptions.digest.morning_run"],
+        # ADM-02: does nothing until it is switched on in Website Admission Settings
+        "*/15 * * * *": ["thirvusoft_bpm.thirvusoft_bpm.website_admissions.fetch.run"],
     },
 }
 ignore_links_on_delete = ["Data Exception"]

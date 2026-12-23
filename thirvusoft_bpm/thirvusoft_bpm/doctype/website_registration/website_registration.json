@@ -1,0 +1,148 @@
+{
+ "actions": [],
+ "autoname": "field:registration_no",
+ "creation": "2026-12-24 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "registration_no",
+  "child_name",
+  "edu_branch",
+  "grade",
+  "admission_year",
+  "column_break_1",
+  "status",
+  "student_applicant",
+  "registered_on",
+  "submission_id",
+  "message_section",
+  "message",
+  "website_data"
+ ],
+ "fields": [
+  {
+   "fieldname": "registration_no",
+   "fieldtype": "Data",
+   "label": "Registration No",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "child_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Child",
+   "read_only": 1
+  },
+  {
+   "fieldname": "edu_branch",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "School",
+   "options": "Edu Branch",
+   "read_only": 1
+  },
+  {
+   "fieldname": "grade",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Grade",
+   "read_only": 1
+  },
+  {
+   "fieldname": "admission_year",
+   "fieldtype": "Int",
+   "label": "Admission Year",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "New",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "New\nCreated\nAlready There\nNeeds Attention",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "student_applicant",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Student Applicant",
+   "options": "Student Applicant",
+   "read_only": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "registered_on",
+   "fieldtype": "Datetime",
+   "label": "Registered On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submission_id",
+   "fieldtype": "Int",
+   "label": "Running Number on the Website",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "depends_on": "message",
+   "fieldname": "message_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "What to Correct",
+   "read_only": 1
+  },
+  {
+   "fieldname": "website_data",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Website Data",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1,
+   "report_hide": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-24 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Website Registration",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "role": "System Manager",
+   "delete": 1
+  },
+  {
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "role": "Academics User"
+  }
+ ],
+ "search_fields": "child_name,edu_branch",
+ "show_title_field_in_link": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "child_name"
+}
