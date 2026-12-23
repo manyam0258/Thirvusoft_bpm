@@ -280,11 +280,13 @@ class TestDigest(DigestCase):
 			if not frappe.db.exists(doctype, name):
 				frappe.get_doc({"doctype": doctype, "name": name, field: name}).db_insert()
 
-	def people(self, *lines, **values):
+	def people(self, *lines, last_email_on=None, **values):
 		doc = frappe.get_single(SETTINGS)
 		doc.set("recipients", [{"area": "All", **line} for line in lines])
 		doc.update(values)
 		doc.save()
+		if last_email_on:
+			frappe.db.set_single_value(SETTINGS, "last_email_on", last_email_on)
 
 	def exception(self, code="B1", days_old=0, now=TUESDAY, **values):
 		area, severity = frappe.db.get_value("Data Exception Check", code, ["area", "severity"])
@@ -508,6 +510,26 @@ class TestDigest(DigestCase):
 		self.assertEqual(list(mails), [ACADEMICS])
 		self.assertEqual(self.last_email_on(), TUESDAY)
 		self.assertEqual(frappe.db.count("Error Log", {"method": "Data exception email failed"}), 1)
+
+	def test_no_mail_could_be_queued(self):
+		"""The rows are still new the next morning."""
+		self.people({"user": ACCOUNTS}, {"user": ACADEMICS}, last_email_on=add_days(TUESDAY, -1))
+		self.exception()
+		with patch.object(frappe, "sendmail", side_effect=frappe.OutgoingEmailError):
+			self.assertEqual(self.send(), {})
+		self.assertEqual(self.last_email_on(), add_days(TUESDAY, -1))
+		mails = self.send()
+		self.assertEqual(mails[ACCOUNTS].subject, "1 new exception, 1 open")
+
+	def test_settings_saved_from_a_form_opened_before_the_run(self):
+		self.people({"user": ACCOUNTS})
+		form = frappe.get_doc(frappe.get_single(SETTINGS).as_dict())
+		self.exception()
+		self.assertEqual(list(self.send()), [ACCOUNTS])
+		form.append("recipients", {"user": ACADEMICS, "area": "All"})
+		form.save()
+		self.assertEqual(self.last_email_on(), TUESDAY)
+		self.assertEqual(self.send(add_days(TUESDAY, 1)), {})
 
 	def test_morning_run_queues_one_job(self):
 		with patch("frappe.enqueue") as enqueue:

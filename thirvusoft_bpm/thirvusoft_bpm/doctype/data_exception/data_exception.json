@@ -6,23 +6,29 @@
  "engine": "InnoDB",
  "field_order": [
   "problem",
+  "check_section",
   "status",
   "exception_check",
   "area",
   "severity",
+  "student_column",
   "student",
   "student_name",
   "edu_branch",
   "company",
-  "amount",
+  "record_section",
   "reference_doctype",
   "reference_name",
-  "since",
+  "amount",
   "academic_year",
+  "dates_column",
+  "since",
   "first_found",
   "last_found",
   "closed_on",
+  "accepted_section",
   "accepted_reason",
+  "accepted_column",
   "accepted_by",
   "accepted_on",
   "accepted_amount",
@@ -35,6 +41,10 @@
    "in_list_view": 1,
    "label": "Problem",
    "read_only": 1
+  },
+  {
+   "fieldname": "check_section",
+   "fieldtype": "Section Break"
   },
   {
    "default": "Open",
@@ -73,6 +83,10 @@
    "read_only": 1
   },
   {
+   "fieldname": "student_column",
+   "fieldtype": "Column Break"
+  },
+  {
    "fieldname": "student",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -106,12 +120,9 @@
    "read_only": 1
   },
   {
-   "fieldname": "amount",
-   "fieldtype": "Currency",
-   "in_list_view": 1,
-   "label": "Amount",
-   "options": "Company:company:default_currency",
-   "read_only": 1
+   "fieldname": "record_section",
+   "fieldtype": "Section Break",
+   "label": "Record"
   },
   {
    "fieldname": "reference_doctype",
@@ -128,9 +139,11 @@
    "read_only": 1
   },
   {
-   "fieldname": "since",
-   "fieldtype": "Date",
-   "label": "Problem since",
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Amount",
+   "options": "Company:company:default_currency",
    "read_only": 1
   },
   {
@@ -138,6 +151,16 @@
    "fieldtype": "Link",
    "label": "Academic Year",
    "options": "Academic Year",
+   "read_only": 1
+  },
+  {
+   "fieldname": "dates_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "since",
+   "fieldtype": "Date",
+   "label": "Problem since",
    "read_only": 1
   },
   {
@@ -160,10 +183,20 @@
    "read_only": 1
   },
   {
+   "fieldname": "accepted_section",
+   "fieldtype": "Section Break",
+   "label": "Accepted",
+   "depends_on": "eval:doc.status == \"Accepted\""
+  },
+  {
    "fieldname": "accepted_reason",
    "fieldtype": "Small Text",
    "label": "Accepted reason",
    "read_only": 1
+  },
+  {
+   "fieldname": "accepted_column",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "accepted_by",
@@ -197,7 +230,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-23 21:00:00.000000",
+ "modified": "2026-12-23 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Thirvusoft Bpm",
  "name": "Data Exception",

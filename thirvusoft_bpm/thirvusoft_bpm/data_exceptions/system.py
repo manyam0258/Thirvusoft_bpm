@@ -9,7 +9,7 @@ from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.registry import check, row
 
 AREA = "System"
 ROLES = ("System Manager",)
-JOB_DAYS = 32  # a monthly job's last run is still seen
+JOB_DAYS = 32  # a monthly job's last run is still seen, if Log Settings keeps the logs this long
 MAIL_DAYS = 30
 
 

@@ -57,6 +57,7 @@ def send_digests():
 		"User", filters={"name": ["in", list(lines)], "enabled": 1}, fields=["name", "email"]
 	)
 
+	sent = failed = 0
 	for user in users:
 		if not user.email:
 			continue
@@ -66,13 +67,17 @@ def send_digests():
 			mail = get_mail(lines[user.name], rows, checks, since, now, cint(settings.reminder_days))
 			if mail:
 				frappe.sendmail(recipients=[user.email], template="data_exceptions", **mail)
+				sent += 1
 		except Exception:
+			failed += 1
 			frappe.db.rollback(save_point="data_exception_mail")
 			frappe.clear_messages()
 			frappe.log_error(
 				title="Data exception email failed", reference_doctype="User", reference_name=user.name
 			)
 
+	if failed and not sent:
+		return  # for example no outgoing account: what is new today is still new tomorrow
 	# `modified` stays: somebody may have the settings open.
 	frappe.db.set_single_value(SETTINGS, "last_email_on", now, update_modified=False)
 

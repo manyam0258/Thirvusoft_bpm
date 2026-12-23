@@ -151,7 +151,8 @@ def save_rows(code, rows):
 				**NOT_ACCEPTED)  # fmt: skip
 			add_comment(old.name, _("Found again."))
 		elif old.status == "Accepted" and flt(row.amount) > flt(old.accepted_amount) + 1:
-			update_row(old.name, values, status="Open", last_found=now, **NOT_ACCEPTED)
+			# first_found too: whoever accepted the lower amount must hear of it in the morning email.
+			update_row(old.name, values, status="Open", first_found=now, last_found=now, **NOT_ACCEPTED)
 			add_comment(
 				old.name,
 				_("Opened again: the amount rose from {0} to {1} after it was accepted.").format(

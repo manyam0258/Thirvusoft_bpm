@@ -15,6 +15,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, now_datetime
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import setup
+from thirvusoft_bpm.thirvusoft_bpm.doctype.data_exception_settings import data_exception_settings as settings
 from thirvusoft_bpm.thirvusoft_bpm.report.data_exceptions_summary import data_exceptions_summary as report
 
 SETTINGS = "Data Exception Settings"
@@ -192,11 +193,7 @@ class TestCards(ScreenCase):
 		"""Every block of the page has its row, else it stays empty on the screen."""
 		page = frappe.get_doc("Workspace", "Exceptions")
 		blocks = json.loads(page.content)
-		for kind, rows in (
-			("number_card", page.number_cards),
-			("shortcut", page.shortcuts),
-			("quick_list", page.quick_lists),
-		):
+		for kind, rows in (("number_card", page.number_cards), ("shortcut", page.shortcuts)):
 			names = [block["data"][f"{kind}_name"] for block in blocks if block["type"] == kind]
 			self.assertEqual(names, [row.label for row in rows])
 		self.assertEqual({row.number_card_name for row in page.number_cards}, set(OUR_CARDS))
@@ -301,8 +298,21 @@ class TestPages(ScreenCase):
 		self.update()
 		frappe.db.set_value("Workspace", self.PAGE, "content", json.dumps(self.blocks))
 		frappe.db.delete("Workspace Number Card", {"parent": self.PAGE, "number_card_name": ["in", self.CARDS]})
-		self.update()
+		setup.after_migrate()
 		self.assertEqual(self.page()[0], [*self.CARDS, "_EXC Card"])
+
+	def test_a_card_that_staff_renamed_is_not_added_twice(self):
+		self.update()
+		blocks = self.page()[2]
+		blocks[0]["data"]["number_card_name"] = "_EXC New Label"
+		frappe.db.set_value("Workspace", self.PAGE, "content", json.dumps(blocks))
+		row = {"parent": self.PAGE, "number_card_name": self.CARDS[0]}
+		frappe.db.set_value("Workspace Number Card", row, "label", "_EXC New Label")
+		content = lambda: json.loads(frappe.db.get_value("Workspace", self.PAGE, "content"))  # noqa: E731
+		self.update()
+		self.assertEqual(content(), blocks)
+		self.update(show=0)
+		self.assertEqual(content(), self.blocks)
 
 	def test_switched_off_removes_only_our_cards(self):
 		self.update()
@@ -312,10 +322,14 @@ class TestPages(ScreenCase):
 		self.assertEqual(self.page()[2], self.blocks)
 
 	def test_saving_the_settings_updates_the_pages(self):
+		frappe.db.set_single_value(SETTINGS, "show_cards", 0)
 		doc = frappe.get_single(SETTINGS)
 		doc.show_cards = 1
 		doc.save()
 		self.assertEqual(self.page()[0], [*self.CARDS, "_EXC Card"])
+		with patch.object(settings, "update_pages") as update_pages:
+			doc.save()  # nothing changed for the pages
+		update_pages.assert_not_called()
 		doc.show_cards = 0
 		doc.save()
 		self.assertEqual(self.page()[0], ["_EXC Card"])

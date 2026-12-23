@@ -111,7 +111,7 @@ def get_columns():
 		return {"fieldname": fieldname, "label": label, "fieldtype": fieldtype, "width": width, **options}
 
 	return [
-		column("area", _("Area"), "Data", 140),
+		column("area", _("Area"), "Data", 160),
 		column("exception_check", _("Check"), "Link", 80, options="Data Exception Check"),
 		column("title", _("Title"), "Data", 280),
 		column("severity", _("Severity"), "Data", 90),

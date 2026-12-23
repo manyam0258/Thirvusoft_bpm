@@ -239,8 +239,10 @@ class TestDataExceptions(FrappeTestCase):
 		self.run_first(make_row(amount=101))  # within 1 of the accepted amount
 		self.assertEqual(self.only_row().status, "Accepted")
 
+		frappe.db.set_value("Data Exception", name, "first_found", "2023-01-01")
 		self.run_first(make_row(amount=150))
 		row = self.only_row()
+		self.assertEqual(row.first_found, row.last_found)  # new again, for the morning email
 		self.assertEqual((row.status, row.accepted_by, row.accepted_reason), ("Open", None, None))
 		self.assertIn(
 			"Opened again: the amount rose from 100.00 to 150.00 after it was accepted.", self.comments(name)
@@ -339,6 +341,15 @@ class TestDataExceptions(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.assertIn(name, frappe.get_list("Data Exception", pluck="name"))
 		self.assertEqual(self.only_row().status, "Open")
+
+	def test_open_count_of_a_check_is_for_system_managers(self):
+		"""It counts rows of every area, also those the user may not see."""
+		self.run_first(make_row())
+		fields = ["name", "title", "open_count"]
+		get = lambda: frappe.get_list("Data Exception Check", filters={"name": FIRST}, fields=fields)[0]  # noqa: E731
+		self.assertEqual(get().open_count, 1)
+		frappe.set_user(ACADEMICS)
+		self.assertEqual(set(get()), {"name", "title"})
 
 	def test_user_with_no_check_of_their_own_sees_nothing(self):
 		self.run_first(make_row())

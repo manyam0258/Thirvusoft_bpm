@@ -10,6 +10,9 @@ from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.setup import update_pages
 
 class DataExceptionSettings(Document):
 	def validate(self):
+		# Written by the morning run. A form opened before it would bring the old date back, and everything
+		# would be new again the next morning.
+		self.last_email_on = frappe.db.get_single_value(self.doctype, "last_email_on", cache=False)
 		for line in self.recipients:
 			user = frappe.db.get_value("User", line.user, ["enabled", "email"], as_dict=True)
 			if not user.enabled:
@@ -19,7 +22,8 @@ class DataExceptionSettings(Document):
 			warn_without_role(line)
 
 	def on_update(self):
-		update_pages()
+		if self.has_value_changed("show_cards"):
+			update_pages()
 
 
 def warn_without_role(line):

@@ -9,7 +9,7 @@ from frappe.utils import cint
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import registry
 
 SETTINGS = "Data Exception Settings"
-# Pages of other apps and the number cards on top of them.
+# Pages of other apps and the number cards on top of them. ERPNext v16 calls Accounting "Invoicing".
 PAGE_CARDS = {
 	"Home": ("Enrollment Exceptions", "Billing Exceptions", "Payment Exceptions", "TC Exceptions"),
 	"Accounting": ("Billing Exceptions", "Payment Exceptions", "TC Exceptions"),
@@ -101,18 +101,18 @@ def add_cards(page, cards):
 	blocks = get_blocks(page)
 	if blocks is None:
 		return
-	rows = frappe.get_all("Workspace Number Card", filters={"parent": page}, pluck="number_card_name")
+	labels = get_labels(page)
 	cards = [card for card in cards if frappe.db.exists("Number Card", card)]
 	for card in cards:
-		if card not in rows:
-			rows.append(card)
+		if card not in labels:
+			labels[card] = card
 			frappe.get_doc(
 				{
 					"doctype": "Workspace Number Card",
 					"parenttype": "Workspace",
 					"parentfield": "number_cards",
 					"parent": page,
-					"idx": len(rows),
+					"idx": len(labels),
 					"number_card_name": card,
 					"label": card,
 				}
@@ -122,10 +122,10 @@ def add_cards(page, cards):
 		{
 			"id": frappe.scrub(card),
 			"type": "number_card",
-			"data": {"number_card_name": card, "col": 3},
+			"data": {"number_card_name": labels[card], "col": 3},
 		}
 		for card in cards
-		if card not in shown
+		if labels[card] not in shown
 	]
 	save_blocks(page, blocks, new + blocks)
 
@@ -134,8 +134,21 @@ def remove_cards(page, cards):
 	blocks = get_blocks(page)
 	if blocks is None:
 		return
+	labels = get_labels(page)
+	ours = {labels.get(card, card) for card in cards}
 	frappe.db.delete("Workspace Number Card", {"parent": page, "number_card_name": ["in", cards]})
-	save_blocks(page, blocks, [block for block in blocks if get_card(block) not in cards])
+	save_blocks(page, blocks, [block for block in blocks if get_card(block) not in ours])
+
+
+def get_labels(page):
+	"""{card: its label on the page}. A block names the label, which staff can change in the page editor."""
+	rows = frappe.get_all(
+		"Workspace Number Card",
+		filters={"parent": page},
+		fields=["number_card_name", "label"],
+		order_by="idx",
+	)
+	return {row.number_card_name: row.label or row.number_card_name for row in rows}
 
 
 def get_blocks(page):
