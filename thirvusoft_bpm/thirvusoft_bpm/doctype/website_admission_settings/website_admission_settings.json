@@ -1,0 +1,113 @@
+{
+ "actions": [],
+ "creation": "2026-12-24 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "website_section",
+  "website_url",
+  "api_key",
+  "website_column",
+  "first_year",
+  "applicant_series",
+  "schools_section",
+  "schools",
+  "last_fetch_section",
+  "last_fetch_on",
+  "last_fetch_column",
+  "last_fetch_result"
+ ],
+ "fields": [
+  {
+   "default": "0",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Fetch registrations every 15 minutes"
+  },
+  {
+   "fieldname": "website_section",
+   "fieldtype": "Section Break",
+   "label": "Website"
+  },
+  {
+   "description": "For example https://www.example.com",
+   "fieldname": "website_url",
+   "fieldtype": "Data",
+   "label": "Website Address"
+  },
+  {
+   "description": "The website team gives this key. It can only read registrations.",
+   "fieldname": "api_key",
+   "fieldtype": "Password",
+   "label": "API Key"
+  },
+  {
+   "fieldname": "website_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "The year in which the school year ends: 2028 is 2027-28. Older registrations are not fetched. Set it before the first fetch.",
+   "fieldname": "first_year",
+   "fieldtype": "Int",
+   "label": "From Admission Year",
+   "non_negative": 1
+  },
+  {
+   "default": "SR-{year}-",
+   "description": "{year} becomes the admission year.",
+   "fieldname": "applicant_series",
+   "fieldtype": "Data",
+   "label": "Applicant Series"
+  },
+  {
+   "fieldname": "schools_section",
+   "fieldtype": "Section Break",
+   "label": "Schools"
+  },
+  {
+   "fieldname": "schools",
+   "fieldtype": "Table",
+   "label": "Schools",
+   "options": "Website Admission School"
+  },
+  {
+   "fieldname": "last_fetch_section",
+   "fieldtype": "Section Break",
+   "label": "Last Fetch"
+  },
+  {
+   "fieldname": "last_fetch_on",
+   "fieldtype": "Datetime",
+   "label": "Last Fetch On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_fetch_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_fetch_result",
+   "fieldtype": "Small Text",
+   "label": "Result",
+   "read_only": 1
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-24 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Website Admission Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

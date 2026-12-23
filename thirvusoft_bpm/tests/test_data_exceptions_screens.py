@@ -132,7 +132,7 @@ class TestSummaryReport(ScreenCase):
 		self.exception("B1", edu_branch=SCHOOL, company=COMPANY)
 		self.exception("B1", company=COMPANY)
 		self.exception("E1", edu_branch=SCHOOL)
-		self.assertEqual(set(self.run_report(area="Enrollment")[0]), {"E1", "E2", "E3", "E4", "E6"})
+		self.assertEqual(set(self.run_report(area="Enrollment")[0]), {"A1", "E1", "E2", "E3", "E4", "E6"})
 		lines = self.run_report(edu_branch=SCHOOL)[0]
 		self.assertEqual((lines["B1"].open, lines["E1"].open), (1, 1))
 		lines = self.run_report(company=COMPANY)[0]

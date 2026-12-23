@@ -1,0 +1,49 @@
+{
+ "actions": [],
+ "creation": "2026-12-24 09:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "edu_branch",
+  "company",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "description": "The same code as on the website, the first part of its registration numbers.",
+   "fieldname": "edu_branch",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "School",
+   "options": "Edu Branch",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Fetch"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-24 09:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Website Admission School",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

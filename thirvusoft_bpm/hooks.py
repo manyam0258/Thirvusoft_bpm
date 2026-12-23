@@ -228,9 +228,9 @@ override_whitelisted_methods = {
 # each overriding function accepts a `data` argument;
 # generated from the base implementation of the doctype dashboard,
 # along with any modifications made in other Frappe apps
-# override_doctype_dashboards = {
-#	"Task": "thirvusoft_bpm.task.get_dashboard_data"
-# }
+override_doctype_dashboards = {
+	"Student Applicant": "thirvusoft_bpm.thirvusoft_bpm.website_admissions.dashboard.get_applicant_dashboard"
+}
 
 # exempt linked doctypes from being automatically cancelled
 #
@@ -291,6 +291,8 @@ has_permission = {
 scheduler_events = {
     "cron": {
         "0 6 * * *": ["thirvusoft_bpm.thirvusoft_bpm.data_exceptions.digest.morning_run"],
+        # ADM-02: does nothing until it is switched on in Website Admission Settings
+        "*/15 * * * *": ["thirvusoft_bpm.thirvusoft_bpm.website_admissions.fetch.run"],
     },
 }
 ignore_links_on_delete = ["Data Exception"]
