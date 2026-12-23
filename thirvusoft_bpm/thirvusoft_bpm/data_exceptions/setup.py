@@ -34,10 +34,16 @@ def sync_checks():
 
 	for name, doc in existing.items():
 		if name not in checks and doc.enabled:
-			gone = frappe.get_doc("Data Exception Check", name)
-			gone.enabled = 0
-			gone.flags.ignore_links = True  # a role of the check may be deleted by now
-			gone.save(ignore_permissions=True)
+			switch_off(name)
+
+
+def switch_off(code):
+	"""Without saving the document: its roles may be gone, and after_migrate must not fail on that."""
+	# Imported here: register.py imports this module.
+	from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.register import close_rows
+
+	frappe.db.set_value("Data Exception Check", code, {"enabled": 0, "open_count": 0})
+	close_rows(code)
 
 
 def create_check(check, values):

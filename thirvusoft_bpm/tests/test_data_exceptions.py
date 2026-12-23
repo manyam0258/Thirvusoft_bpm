@@ -4,9 +4,12 @@ Run only on an empty test site, never on a site with production data:
     bench --site fkslive-unittest run-tests --app thirvusoft_bpm --module thirvusoft_bpm.tests.test_data_exceptions
 """
 
+from contextlib import contextmanager
+from dataclasses import replace
 from unittest.mock import patch
 
 import frappe
+from frappe.handler import is_valid_http_method
 from frappe.tests.utils import FrappeTestCase
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import register, registry, setup
@@ -43,7 +46,7 @@ class TestDataExceptions(FrappeTestCase):
 	def setUp(self):
 		frappe.db.savepoint("exc_test")
 		self.found = {FIRST: [], SECOND: []}
-		self.fail = set()
+		self.broken = set()
 		fakes = {
 			FIRST: self.fake(FIRST, ("Accounts User", "_EXC No Such Role"), days=3),
 			SECOND: self.fake(SECOND, ("Academics User",)),
@@ -61,7 +64,7 @@ class TestDataExceptions(FrappeTestCase):
 
 	def fake(self, code, roles, days=0):
 		def find(days):
-			if code in self.fail:
+			if code in self.broken:
 				raise ValueError("broken check")
 			return self.found[code]
 
@@ -142,7 +145,8 @@ class TestDataExceptions(FrappeTestCase):
 		result = self.run_first(make_row(student=STUDENT, amount=100, since="2023-05-01"))
 		self.assertEqual((result.new, result.closed, result.open), (1, 0, 1))
 		row = self.only_row()
-		self.assertTrue(row.name.startswith("EXC-"))
+		self.assertRegex(row.name, r"^EXC-\d{5}$")
+		self.assertEqual(frappe.get_meta("Data Exception").autoname, "EXC-.#####")
 		self.assertEqual(
 			(row.status, row.problem, row.area, row.severity, row.student_name, row.amount),
 			("Open", "Problem A", "Billing", "High", "_EXC Student", 100),
@@ -223,7 +227,7 @@ class TestDataExceptions(FrappeTestCase):
 
 	def test_failing_check_keeps_rows_and_does_not_stop_the_next(self):
 		self.run_first(make_row())
-		self.fail.add(FIRST)
+		self.broken.add(FIRST)
 		self.found[SECOND] = [make_row()]
 		results = register.run_checks([SECOND, FIRST])
 
@@ -236,7 +240,7 @@ class TestDataExceptions(FrappeTestCase):
 		)
 		self.assertTrue(frappe.db.exists("Error Log", {"method": f"Data Exception Check {FIRST} failed"}))
 
-		self.fail.clear()
+		self.broken.clear()
 		register.run_checks([FIRST])
 		self.assertFalse(self.check_value(FIRST, "last_error"))
 
@@ -261,7 +265,10 @@ class TestDataExceptions(FrappeTestCase):
 		name = self.only_row().name
 		frappe.set_user(ACCOUNTS)
 		self.assertRaises(frappe.ValidationError, register.accept, name, "  ")
-		self.assertEqual(register.accept(frappe.as_json([name]), "Known case"), 1)
+		with patch.object(frappe, "get_doc", wraps=frappe.get_doc) as get_doc:
+			self.assertEqual(register.accept(frappe.as_json([name]), "Known case"), 1)
+		get_doc.assert_any_call("Data Exception", name, for_update=True)  # the status read is current
+		self.assertEqual(self.check_value(FIRST, "open_count"), 0)
 		self.assertEqual(register.accept([name], "Once more"), 0)  # only Open rows
 
 		row = self.only_row()
@@ -273,6 +280,7 @@ class TestDataExceptions(FrappeTestCase):
 		self.assertIn("Accepted: Known case", self.comments(name))
 
 		self.assertEqual(register.reopen(name), 1)
+		self.assertEqual(self.check_value(FIRST, "open_count"), 1)
 		self.assertEqual(register.reopen(name), 0)  # only Accepted rows
 		row = self.only_row()
 		self.assertEqual(
@@ -346,3 +354,110 @@ class TestDataExceptions(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("Edu Branch", RECORD))
 		self.run_first(make_row(name=RECORD, edu_branch=RECORD))  # no link validation for gone records
 		self.assertEqual(self.only_row().status, "Open")
+
+	# ------------------------------------------------------------ one run at a time, odd input
+
+	def run_outside_test_mode(self):
+		"""run_check as in production, with the lock, commit and rollback recorded instead of done."""
+		events = []
+
+		@contextmanager
+		def lock(*args, **kwargs):
+			events.append("lock")
+			try:
+				yield
+			finally:
+				events.append("unlock")
+
+		def find(days):
+			events.append("find")
+			if FIRST in self.broken:
+				raise ValueError("broken check")
+			return []
+
+		registry.CHECKS[FIRST] = replace(registry.CHECKS[FIRST], find=find)
+		with (
+			patch.dict(frappe.flags, {"in_test": False}),
+			patch.object(register, "filelock", lock),
+			patch.object(frappe.db, "commit", lambda: events.append("commit")),
+			patch.object(frappe.db, "rollback", lambda **kwargs: events.append("rollback")),
+		):
+			try:
+				register.run_check(FIRST)
+			except ValueError:
+				events.append("raised")
+		return events
+
+	def test_a_run_reads_and_writes_in_its_own_transaction_inside_the_lock(self):
+		# Committing after taking the lock gives a fresh snapshot (the rows of the run before are seen);
+		# committing before releasing it lets the next run see ours.
+		self.assertEqual(self.run_outside_test_mode(), ["lock", "commit", "find", "commit", "unlock"])
+
+	def test_a_failed_run_is_rolled_back_before_the_lock_is_released(self):
+		self.broken.add(FIRST)
+		self.assertEqual(
+			self.run_outside_test_mode(), ["lock", "commit", "find", "rollback", "unlock", "raised"]
+		)
+
+	def test_check_switched_off_while_waiting_for_the_lock_adds_nothing(self):
+		@contextmanager
+		def lock(*args, **kwargs):
+			frappe.db.set_value("Data Exception Check", FIRST, "enabled", 0)
+			yield
+
+		with patch.object(register, "filelock", lock):
+			self.assertIsNone(self.run_first(make_row()))
+		self.assertEqual(self.rows(), [])
+
+	def test_amount_none_is_zero(self):
+		self.run_first(make_row(amount=None))
+		self.run_first(make_row(problem="Changed", amount=None))
+		row = self.only_row()
+		self.assertEqual((row.problem, row.amount), ("Changed", 0))
+
+	def test_keys_differing_only_in_case_are_one_row(self):
+		self.run_first(make_row(key="_EXC-Key"), make_row(key="_exc-KEY", problem="Ignored"))
+		result = self.run_first(make_row(key="_exc-key"))
+		self.assertEqual((result.new, result.closed, result.open), (0, 0, 1))
+		self.assertEqual(self.only_row().problem, "Problem A")
+
+	def test_accepted_row_stays_accepted_while_its_check_is_off(self):
+		self.run_first(make_row(amount=10))
+		register.accept(self.only_row().name, "Known case")
+		doc = frappe.get_doc("Data Exception Check", FIRST)
+		doc.enabled = 0
+		doc.save()
+		self.assertEqual(self.only_row().status, "Accepted")
+
+		doc.enabled = 1
+		doc.save()
+		self.run_first(make_row(amount=10))
+		self.assertEqual(self.only_row().status, "Accepted")
+		self.run_first()
+		self.assertEqual(self.only_row().status, "Closed")
+
+	def test_check_again_on_a_failing_check(self):
+		self.run_first(make_row())
+		name = self.only_row().name
+		self.broken.add(FIRST)
+		frappe.set_user(ACCOUNTS)
+		self.assertRaisesRegex(
+			frappe.ValidationError, r"^The check could not run\. See Error Log\.$", register.check_again, name
+		)
+		self.assertTrue(self.check_value(FIRST, "last_error"))
+		self.assertEqual(self.only_row().status, "Open")
+		self.assertTrue(frappe.db.exists("Error Log", {"method": f"Data Exception Check {FIRST} failed"}))
+
+	def test_removed_check_without_roles_is_switched_off(self):
+		self.run_first(make_row())
+		frappe.db.delete("Has Role", {"parenttype": "Data Exception Check", "parent": FIRST})
+		del registry.CHECKS[FIRST]
+		setup.sync_checks()
+		self.assertEqual(self.check_value(FIRST, "enabled"), 0)
+		self.assertEqual(self.check_value(FIRST, "open_count"), 0)
+		self.assertEqual(self.only_row().status, "Closed")
+
+	def test_actions_refuse_get(self):
+		with patch.object(frappe.local, "request", frappe._dict(method="GET"), create=True):
+			for action in (register.accept, register.reopen, register.check_again, register.check_now):
+				self.assertRaises(frappe.PermissionError, is_valid_http_method, action)

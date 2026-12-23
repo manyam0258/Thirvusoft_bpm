@@ -1,6 +1,6 @@
 {
  "actions": [],
- "autoname": "format:EXC-{#####}",
+ "autoname": "EXC-.#####",
  "creation": "2026-12-23 12:00:00.000000",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -197,11 +197,11 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-23 12:00:00.000000",
+ "modified": "2026-12-23 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Thirvusoft Bpm",
  "name": "Data Exception",
- "naming_rule": "Expression",
+ "naming_rule": "Expression (old style)",
  "owner": "Administrator",
  "permissions": [
   {

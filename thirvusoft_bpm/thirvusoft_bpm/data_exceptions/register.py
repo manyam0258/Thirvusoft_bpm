@@ -1,6 +1,8 @@
 """The only writer of "Data Exception" rows: brings them in step with the checks, takes the staff actions
 (accept, reopen, check again) and decides who sees which rows."""
 
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
 from frappe.utils import cstr, flt, format_datetime, getdate, now_datetime, sanitize_html
@@ -28,14 +30,35 @@ NOT_ACCEPTED = {"accepted_reason": None, "accepted_by": None, "accepted_on": Non
 # ------------------------------------------------------------------ running the checks
 
 
+@contextmanager
+def own_transaction():
+	"""What happens inside is committed as a whole or not at all, and reads the database as it is now (the
+	commit on entry ends the older read snapshot). The one place that knows that tests must neither commit
+	nor roll everything back: they get a savepoint."""
+	if frappe.flags.in_test:
+		frappe.db.savepoint("data_exception_check")
+	else:
+		frappe.db.commit()
+	try:
+		yield
+	except Exception:
+		frappe.db.rollback(save_point="data_exception_check" if frappe.flags.in_test else None)
+		raise
+	if not frappe.flags.in_test:
+		frappe.db.commit()
+
+
 def run_check(code):
 	"""Run one check now. None when it is switched off; else {new, closed, open}."""
-	settings = frappe.db.get_value("Data Exception Check", code, ["enabled", "days"], as_dict=True)
 	check = registry.get_checks().get(code)
-	if not check or not settings or not settings.enabled:
+	if not check:
 		return None
-	# One run of a check at a time, or two runs would insert the same row twice.
-	with filelock(f"data_exception_{code}", timeout=60):
+	# One run of a check at a time. The lock is taken before the first read and released after the commit,
+	# so the next run sees the rows of this one instead of inserting them again.
+	with filelock(f"data_exception_{code}", timeout=60), own_transaction():
+		settings = frappe.db.get_value("Data Exception Check", code, ["enabled", "days"], as_dict=True)
+		if not settings or not settings.enabled:
+			return None
 		result = save_rows(code, check.find(settings.days))
 		frappe.db.set_value(
 			"Data Exception Check",
@@ -46,32 +69,35 @@ def run_check(code):
 	return result
 
 
+def note_failure(code):
+	"""Call from an except block: put the traceback in the Error Log and a plain note on the check."""
+	frappe.clear_messages()
+	with own_transaction():
+		frappe.log_error(f"Data Exception Check {code} failed")
+		frappe.db.set_value(
+			"Data Exception Check",
+			code,
+			"last_error",
+			_("The check could not run on {0}. See Error Log.").format(format_datetime(now_datetime())),
+			update_modified=False,
+		)
+
+
 def run_checks(codes=None):
 	"""Run every enabled check (or those of `codes`). A check that fails keeps its rows as they are and does
 	not stop the others. Returns {code: result or None}."""
-	sync_checks()
+	with own_transaction():  # holds no lock on a check record while waiting for that check's turn
+		sync_checks()
 	filters = {"enabled": 1}
 	if codes is not None:
 		filters["name"] = ["in", codes]
 	results = {}
 	for code in frappe.get_all("Data Exception Check", filters=filters, pluck="name", order_by="name asc"):
-		frappe.db.savepoint("data_exception_check")
 		try:
 			results[code] = run_check(code)
 		except Exception:
-			frappe.db.rollback(save_point="data_exception_check")
-			frappe.clear_messages()
-			frappe.log_error(f"Data Exception Check {code} failed")
-			frappe.db.set_value(
-				"Data Exception Check",
-				code,
-				"last_error",
-				_("The check could not run on {0}. See Error Log.").format(format_datetime(now_datetime())),
-				update_modified=False,
-			)
+			note_failure(code)
 			results[code] = None
-		if not frappe.flags.in_test:
-			frappe.db.commit()
 	return results
 
 
@@ -87,12 +113,14 @@ def save_rows(code, rows):
 	now = now_datetime()
 	found = {}
 	for row in rows:
-		found.setdefault(make_row_key(code, row), row)
+		# Casefolded: the unique index on row_key ignores case.
+		key = make_row_key(code, row)
+		found.setdefault(key.casefold(), (key, row))
 
 	check = frappe.db.get_value("Data Exception Check", code, ["area", "severity"], as_dict=True)
-	student_names = get_student_names({row.student for row in found.values() if row.student})
+	student_names = get_student_names({row.student for _key, row in found.values() if row.student})
 	existing = {
-		row.row_key: row
+		row.row_key.casefold(): row
 		for row in frappe.get_all(
 			"Data Exception",
 			filters={"exception_check": code},
@@ -101,15 +129,16 @@ def save_rows(code, rows):
 	}
 
 	new, unchanged = 0, []
-	for key, row in found.items():
+	for folded, (key, row) in found.items():
 		values = {field: row[field] for field in FOUND_FIELDS}
 		values.update(
 			problem=sanitize_html(row.problem),  # as Frappe does on insert, so it compares equal later
+			amount=flt(row.amount),  # the column takes no NULL
 			student_name=student_names.get(row.student),
 			area=check.area,
 			severity=check.severity,
 		)
-		old = existing.get(key)
+		old = existing.get(folded)
 		if not old:
 			insert_row(code, key, values, now)
 			new += 1
@@ -136,8 +165,18 @@ def save_rows(code, rows):
 	gone = [row.name for key, row in existing.items() if key not in found and row.status != "Closed"]
 	close(gone, now)
 
-	still_open = frappe.db.count("Data Exception", {"exception_check": code, "status": "Open"})
-	return frappe._dict(new=new, closed=len(gone), open=still_open)
+	return frappe._dict(new=new, closed=len(gone), open=count_open(code))
+
+
+def count_open(code):
+	return frappe.db.count("Data Exception", {"exception_check": code, "status": "Open"})
+
+
+def refresh_open_counts(docs):
+	for code in {doc.exception_check for doc in docs}:
+		frappe.db.set_value(
+			"Data Exception Check", code, "open_count", count_open(code), update_modified=False
+		)
 
 
 def comparable(field, value):
@@ -203,7 +242,7 @@ def close_rows(code):
 # ------------------------------------------------------------------ staff actions
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def accept(names, reason):
 	"""Accept Open rows with a reason: they stay quiet unless the amount rises. Returns how many."""
 	docs = get_rows_to_change(names)
@@ -222,28 +261,35 @@ def accept(names, reason):
 			accepted_amount=doc.amount,
 		)
 		add_comment(doc.name, _("Accepted: {0}").format(frappe.utils.escape_html(reason)))
+	refresh_open_counts(accepted)
 	return len(accepted)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def reopen(names):
 	"""Take back an acceptance. Returns how many rows were opened again."""
 	reopened = [doc for doc in get_rows_to_change(names) if doc.status == "Accepted"]
 	for doc in reopened:
 		update_row(doc.name, {}, status="Open", **NOT_ACCEPTED)
 		add_comment(doc.name, _("Opened again."))
+	refresh_open_counts(reopened)
 	return len(reopened)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def check_again(name):
 	"""Run the row's check now (after staff fixed the data) and return the row's new status."""
-	doc = get_rows_to_change(name)[0]
-	run_check(doc.exception_check)
+	# No row lock: the run needs these rows, and may have to wait for another run that is updating them.
+	doc = get_rows_to_change(name, for_update=False)[0]
+	try:
+		run_check(doc.exception_check)
+	except Exception:
+		note_failure(doc.exception_check)
+		frappe.throw(_("The check could not run. See Error Log."))
 	return frappe.db.get_value("Data Exception", doc.name, "status")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def check_now():
 	"""Queue a run of the checks the user handles."""
 	frappe.has_permission("Data Exception", "write", throw=True)
@@ -265,12 +311,13 @@ def run_checks_and_notify(codes):
 	frappe.publish_realtime("data_exceptions_checked", user=frappe.session.user)
 
 
-def get_rows_to_change(names):
-	"""The rows of `names` (JSON list, list or one name), after checking the user may change every one."""
+def get_rows_to_change(names, for_update=True):
+	"""The rows of `names` (JSON list, list or one name), after checking the user may change every one.
+	They are locked until the request ends, so the status read is the current one."""
 	if isinstance(names, str):
 		names = frappe.parse_json(names) if names.lstrip().startswith("[") else [names]
 	frappe.has_permission("Data Exception", "write", throw=True)
-	docs = [frappe.get_doc("Data Exception", name) for name in names]
+	docs = [frappe.get_doc("Data Exception", name, for_update=for_update) for name in names]
 	for doc in docs:
 		doc.check_permission("write")
 	return docs
