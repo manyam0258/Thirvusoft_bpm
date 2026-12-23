@@ -17,6 +17,13 @@
   "submission_id",
   "message_section",
   "message",
+  "website_section",
+  "fee",
+  "payment_id",
+  "heard_about_us",
+  "column_break_2",
+  "comments",
+  "answers",
   "website_data"
  ],
  "fields": [
@@ -106,6 +113,45 @@
    "read_only": 1
   },
   {
+   "fieldname": "website_section",
+   "fieldtype": "Section Break",
+   "label": "From the Website"
+  },
+  {
+   "fieldname": "fee",
+   "fieldtype": "Currency",
+   "label": "Registration Fee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_id",
+   "fieldtype": "Data",
+   "label": "Payment ID of the Fee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "heard_about_us",
+   "fieldtype": "Data",
+   "label": "Heard About Us",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "comments",
+   "fieldtype": "Small Text",
+   "label": "Parents' Comments",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answers",
+   "fieldtype": "Small Text",
+   "label": "Other Answers",
+   "read_only": 1
+  },
+  {
    "fieldname": "website_data",
    "fieldtype": "Long Text",
    "hidden": 1,
@@ -118,7 +164,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-24 10:00:00.000000",
+ "modified": "2026-12-24 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Thirvusoft Bpm",
  "name": "Website Registration",

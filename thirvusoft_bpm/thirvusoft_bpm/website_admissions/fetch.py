@@ -11,15 +11,15 @@ from collections import Counter
 
 import frappe
 from frappe import _
-from frappe.utils import now_datetime, strip_html
+from frappe.utils import flt, now_datetime, strip_html
 
 from thirvusoft_bpm.thirvusoft_bpm.website_admissions.applicant import (
 	ALREADY_THERE,
 	CREATED,
 	get_applicant,
 	get_registered_on,
-	short,
 )
+from thirvusoft_bpm.thirvusoft_bpm.website_admissions.utils import short
 from thirvusoft_bpm.thirvusoft_bpm.website_admissions.website import WebsiteError, get_registrations
 
 SETTINGS = "Website Admission Settings"
@@ -123,6 +123,13 @@ def store(data, school):
 			"admission_year": data["year"],
 			"registered_on": get_registered_on(data),
 			"submission_id": data["submissionId"],
+			"fee": flt(data.get("fee")),
+			"payment_id": data.get("razorpayPaymentId"),
+			"heard_about_us": short(data.get("source")),
+			"comments": data.get("comments"),
+			"answers": "\n".join(
+				f"{each['question']}: {each['answer']}" for each in data.get("answers") or []
+			),
 			"status": NEW,
 			"website_data": json.dumps(data),
 		}

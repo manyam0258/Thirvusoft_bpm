@@ -5,27 +5,16 @@ import textwrap
 
 import frappe
 from frappe import _
-from frappe.utils import convert_utc_to_system_timezone, flt, get_datetime
+from frappe.utils import convert_utc_to_system_timezone, get_datetime
 from frappe.utils.nestedset import get_root_of
+
+from thirvusoft_bpm.thirvusoft_bpm.website_admissions.guardians import get_guardians
+from thirvusoft_bpm.thirvusoft_bpm.website_admissions.utils import LINE, parse_number, short
 
 CREATED = "Created"
 ALREADY_THERE = "Already There"
 CUSTOMER_GROUP = "Student Applicant"
-LINE = 140  # characters in a Data field
 ROMAN = ("", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii")
-PARENT_FIELDS = {
-	"name": "Name",
-	"email": "EmailAddress",
-	"mobile": "MobileNumber",
-	"occupation": "Occupation",
-	"qualification": "Qualification",
-}
-
-
-def parse_number(text):
-	"""("ABC", 2028, 42) for "ABC-2028-042", also as staff typed it: "ABC - 2028 - 42"."""
-	match = re.fullmatch(r"\s*([A-Za-z]+)\s*-\s*(\d{4})\s*-\s*(\d+)\s*", text or "")
-	return match and (match[1].upper(), int(match[2]), int(match[3]))
 
 
 def get_applicant(data, school, settings):
@@ -63,21 +52,12 @@ def create_applicant(data, school, settings):
 			"academic_year": find_academic_year(data["year"]),
 			"date_of_birth": data.get("dob"),
 			"gender": frappe.db.exists("Gender", data.get("gender") or "") or None,
-			"custom_registration_fee": flt(data.get("fee")),
-			"custom_registration_payment_id": data.get("razorpayPaymentId"),
-			"custom_heard_about_us": short(data.get("source")),
-			"custom_parent_comments": data.get("comments"),
-			"custom_website_answers": "\n".join(
-				f"{each['question']}: {each['answer']}" for each in data.get("answers") or []
-			),
+			"guardians": get_guardians(data),
 		}
 	)
-	applicant.custom_registered_on = get_registered_on(data)
-	if applicant.custom_registered_on:
-		applicant.application_date = applicant.custom_registered_on.date()
-	for parent in ("father", "mother"):
-		for field, website_field in PARENT_FIELDS.items():
-			applicant.set(f"custom_{parent}_{field}", short(data.get(f"{parent}s{website_field}")))
+	registered_on = get_registered_on(data)
+	if registered_on:
+		applicant.application_date = registered_on.date()
 	applicant.insert(ignore_permissions=True)
 
 	ensure_customer(applicant)
@@ -150,7 +130,3 @@ def get_registered_on(data):
 		return None
 	moment = get_datetime(sent.replace("Z", "+00:00"))
 	return convert_utc_to_system_timezone(moment.replace(tzinfo=None)).replace(tzinfo=None, microsecond=0)
-
-
-def short(value):
-	return " ".join(str(value or "").split())[:LINE]

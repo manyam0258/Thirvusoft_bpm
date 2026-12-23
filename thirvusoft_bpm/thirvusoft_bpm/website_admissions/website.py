@@ -6,7 +6,7 @@ import frappe
 import requests
 from frappe import _
 
-from thirvusoft_bpm.thirvusoft_bpm.website_admissions.applicant import parse_number
+from thirvusoft_bpm.thirvusoft_bpm.website_admissions.utils import parse_number
 
 PATH = "/api/erp/registrations"
 TIMEOUT = 30  # seconds

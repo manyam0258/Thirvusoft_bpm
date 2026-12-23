@@ -14,7 +14,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import getdate
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import registry
-from thirvusoft_bpm.thirvusoft_bpm.website_admissions import applicant, fetch, website
+from thirvusoft_bpm.thirvusoft_bpm.website_admissions import applicant, fetch, guardians, website
 
 SCHOOL = "ADMA"
 OTHER_SCHOOL = "ADMB"
@@ -183,11 +183,16 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		self.assertEqual((child.date_of_birth, child.gender), (getdate("2023-08-14"), "Female"))
 		self.assertEqual(child.address_line_1, "1 Test Street, Test City")
 		self.assertFalse(child.student_email_id)  # must be unique, a parent's address is not
-		self.assertEqual(child.custom_father_email, "fathers1@example.com")
-		self.assertEqual(child.custom_mother_mobile, "+910000000001")
-		self.assertEqual(child.custom_registration_fee, 500)
-		self.assertEqual(child.custom_registration_payment_id, "pay_test1")
-		self.assertEqual(child.custom_website_answers, "Siblings here?: No")
+
+		self.assertEqual(
+			[(row.relation, row.guardian_name, row.phone_number) for row in child.guardians],
+			[("Father", "Test fathers", "+910000000001"), ("Mother", "Test mothers", "+910000000001")],
+		)
+		father = frappe.get_doc("Guardian", child.guardians[0].guardian)
+		self.assertEqual(
+			(father.email_address, father.occupation, father.education),
+			("fathers1@example.com", "Engineer", "BE"),
+		)
 
 		customer = frappe.get_doc("Customer", child.name)
 		self.assertEqual(customer.customer_group, "Student Applicant")
@@ -197,6 +202,10 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		row = self.get(1)
 		self.assertEqual(row.status, "Created")
 		self.assertFalse(row.website_data)  # no second copy of the family's data
+		self.assertEqual((row.fee, row.payment_id, row.heard_about_us), (500, "pay_test1", "Word of mouth"))
+		self.assertEqual((row.comments, row.answers), ("Looking forward", "Siblings here?: No"))
+		connections = frappe.get_meta("Student Applicant").get_dashboard_data()
+		self.assertIn("Website Registration", [item for group in connections.transactions for item in group["items"]])
 
 	def test_same_customer_with_and_without_the_server_script(self):
 		fields = ("customer_name", "customer_type", "customer_group", "territory", "gender")
@@ -237,6 +246,72 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		self.assertEqual((self.get(1).status, self.get(1).student_applicant), ("Already There", typed.name))
 		self.assertEqual(frappe.db.count("Student Applicant", {"academic_year": str(YEAR)}), 1)
 		self.assertEqual(frappe.db.get_value("Student Applicant", typed.name, "first_name"), "Typed By Staff")
+
+	# --- the parents ---
+
+	def add_guardian(self, name, relation=None, **values):
+		guardian = frappe.get_doc({"doctype": "Guardian", "guardian_name": name, **values})
+		guardian.insert(ignore_mandatory=True)
+		if relation:
+			row = {"guardian": guardian.name, "relation": relation}
+			frappe.get_doc(
+				{
+					"doctype": "Student Applicant",
+					"first_name": "Older Child",
+					"program": PROGRAM,
+					"academic_year": str(YEAR),
+					"guardians": [row],
+				}
+			).insert()
+		return guardian.name
+
+	def find(self, name, relation="Father", **values):
+		return guardians.find_guardian({"guardian_name": name, **values}, relation)
+
+	def test_brothers_and_sisters_share_their_parents(self):
+		family = {"fathersEmailAddress": "family@example.com", "mothersEmailAddress": "family@example.com"}
+		self.website.registrations = [registration(1, **family), registration(2, **family), registration(3)]
+		before = frappe.db.count("Guardian")
+		fetch.run()
+		parents = [[row.guardian for row in self.applicant(n).guardians] for n in (1, 2, 3)]
+		self.assertEqual(parents[0], parents[1])
+		self.assertEqual(len(set(parents[0])), 2)
+		# The third family has the same names and mobile in this test, so it is the same family too.
+		self.assertEqual(parents[0], parents[2])
+		self.assertEqual(frappe.db.count("Guardian"), before + 2)
+
+	def test_known_guardian_is_linked_and_not_changed(self):
+		known = self.add_guardian(
+			"Mr. Test Fathers Rao", email_address="Old@Example.com", mobile_number="00000-00001", occupation="Pilot"
+		)
+		self.website.registrations = [registration(1)]
+		fetch.run()
+		self.assertEqual(self.applicant(1).guardians[0].guardian, known)
+		guardian = frappe.get_doc("Guardian", known)
+		self.assertEqual((guardian.email_address, guardian.occupation), ("Old@Example.com", "Pilot"))
+		self.assertEqual(guardian.guardian_name, "Mr. Test Fathers Rao")
+
+	def test_who_is_the_same_parent(self):
+		mail = {"email_address": "shared.adm@example.com"}
+		mother = self.add_guardian("Priya Admkumar", "Mother", **mail)
+		self.assertEqual(self.find("priya  ADMKUMAR", "Mother", **mail), mother)
+		self.assertEqual(self.find("Priya", "Mother", **mail), mother)
+		self.assertIsNone(self.find("Admkumar", "Father", **mail))  # shares the mother's email
+		self.assertIsNone(self.find("Ravi Admkumar", "Father", **mail))
+		self.assertIsNone(self.find("Priya Admkumar", "Mother", email_address="other@example.com"))
+		self.assertIsNone(self.find("Priya Admkumar", "Mother"))  # a name alone is not enough
+		self.assertIsNone(self.find("...", "Mother", **mail))
+
+		second = self.add_guardian("Ravi Admkumar", alternative_email="shared.adm@example.com")
+		self.assertEqual(self.find("Ravi Admkumar", **mail), second)
+
+	def test_parent_without_email_or_name(self):
+		self.website.registrations = [
+			registration(1, fathersEmailAddress="", fathersName="Nomail Parent", mothersName=None)
+		]
+		fetch.run()
+		(father,) = self.applicant(1).guardians
+		self.assertEqual((father.guardian_name, father.relation), ("Nomail Parent", "Father"))
 
 	def test_long_address(self):
 		address = "Flat 12, " + "Very Long Road Name, " * 20
@@ -308,6 +383,7 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		row = self.get(1)
 		self.assertEqual((row.status, row.message), ("Needs Attention", "Unexpected error. See the Error Log."))
 		self.assertFalse(frappe.db.exists("Student Applicant", {"custom_edu_branch": SCHOOL}))
+		self.assertFalse(frappe.db.exists("Guardian", {"email_address": "fathers1@example.com"}))
 		self.assertFalse(frappe.db.exists("Customer", {"custom_student_applicant": ["like", "ADM-%"]}))
 		self.assertEqual(frappe.db.count("Error Log", logs), before + 1)  # not at every run
 
