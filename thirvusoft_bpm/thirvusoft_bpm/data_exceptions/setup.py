@@ -1,19 +1,32 @@
-"""Keep one Data Exception Check record per check in the code, without undoing what staff set on it."""
+"""What a migration brings in step: one Data Exception Check record per check in the code, without undoing
+what staff set on it, the settings, and the cards on the pages staff open every day."""
+
+import json
 
 import frappe
+from frappe.utils import cint
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import registry
+
+SETTINGS = "Data Exception Settings"
+# Pages of other apps and the number cards on top of them.
+PAGE_CARDS = {
+	"Home": ("Enrollment Exceptions", "Billing Exceptions", "Payment Exceptions", "TC Exceptions"),
+	"Accounting": ("Billing Exceptions", "Payment Exceptions", "TC Exceptions"),
+	"Education": ("Enrollment Exceptions", "TC Exceptions"),
+}
 
 
 def after_migrate():
 	sync_checks()
 	save_default_settings()
+	update_pages()
 
 
 def save_default_settings():
 	"""A Single that was never saved has no defaults in the database. What staff saved stays."""
-	if not frappe.db.get_singles_dict("Data Exception Settings"):
-		frappe.get_single("Data Exception Settings").save(ignore_permissions=True)
+	if not frappe.db.get_singles_dict(SETTINGS):
+		frappe.get_single(SETTINGS).save(ignore_permissions=True)
 
 
 def sync_checks():
@@ -67,3 +80,78 @@ def create_check(check, values):
 			**values,
 		}
 	).insert(ignore_permissions=True)
+
+
+def update_pages():
+	"""Put the cards on the pages, or take them off again when staff switched them off in the settings. Runs
+	on every migration, because an update of ERPNext can bring its page back without them. A page is never a
+	reason to stop a migration."""
+	show = cint(frappe.db.get_single_value(SETTINGS, "show_cards", cache=False))
+	for page, cards in PAGE_CARDS.items():
+		frappe.db.savepoint("data_exception_page")
+		try:
+			(add_cards if show else remove_cards)(page, cards)
+		except Exception:
+			frappe.db.rollback(save_point="data_exception_page")
+			frappe.log_error(f"Exception cards on the page {page} failed")
+
+
+def add_cards(page, cards):
+	"""On top of the page; a card that staff moved stays where it is."""
+	blocks = get_blocks(page)
+	if blocks is None:
+		return
+	rows = frappe.get_all("Workspace Number Card", filters={"parent": page}, pluck="number_card_name")
+	cards = [card for card in cards if frappe.db.exists("Number Card", card)]
+	for card in cards:
+		if card not in rows:
+			rows.append(card)
+			frappe.get_doc(
+				{
+					"doctype": "Workspace Number Card",
+					"parenttype": "Workspace",
+					"parentfield": "number_cards",
+					"parent": page,
+					"idx": len(rows),
+					"number_card_name": card,
+					"label": card,
+				}
+			).db_insert()
+	shown = [get_card(block) for block in blocks]
+	new = [
+		{
+			"id": frappe.scrub(card),
+			"type": "number_card",
+			"data": {"number_card_name": card, "col": 3},
+		}
+		for card in cards
+		if card not in shown
+	]
+	save_blocks(page, blocks, new + blocks)
+
+
+def remove_cards(page, cards):
+	blocks = get_blocks(page)
+	if blocks is None:
+		return
+	frappe.db.delete("Workspace Number Card", {"parent": page, "number_card_name": ["in", cards]})
+	save_blocks(page, blocks, [block for block in blocks if get_card(block) not in cards])
+
+
+def get_blocks(page):
+	"""The blocks of a page, None when the site does not have it."""
+	page = frappe.db.get_value("Workspace", page, ["name", "content"], as_dict=True)
+	return json.loads(page.content or "[]") if page else None
+
+
+def get_card(block):
+	return block["data"].get("number_card_name") if block["type"] == "number_card" else None
+
+
+def save_blocks(page, old, new):
+	"""Straight to the database. Saving the document would write into the files of the other app in developer
+	mode, and a new `modified` would keep the next version of the page of that app from being imported."""
+	if new != old:
+		frappe.db.set_value("Workspace", page, "content", json.dumps(new), update_modified=False)
+	frappe.clear_document_cache("Workspace", page)
+	frappe.cache.delete_key("bootinfo")

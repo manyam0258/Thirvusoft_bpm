@@ -5,6 +5,7 @@ from frappe import _
 from frappe.model.document import Document
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.register import get_user_checks
+from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.setup import update_pages
 
 
 class DataExceptionSettings(Document):
@@ -16,6 +17,9 @@ class DataExceptionSettings(Document):
 			if not user.email:
 				frappe.throw(_("{0} has no email address.").format(line.user))
 			warn_without_role(line)
+
+	def on_update(self):
+		update_pages()
 
 
 def warn_without_role(line):
