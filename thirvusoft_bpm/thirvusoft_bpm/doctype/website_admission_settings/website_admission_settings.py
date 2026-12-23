@@ -3,7 +3,9 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import validate_email_address
 
+from thirvusoft_bpm.thirvusoft_bpm.website_admissions.utils import fill_number
 from thirvusoft_bpm.thirvusoft_bpm.website_admissions.website import check_url
 
 
@@ -20,8 +22,22 @@ class WebsiteAdmissionSettings(Document):
 		schools = [line.edu_branch for line in self.schools]
 		if len(schools) != len(set(schools)):
 			frappe.throw(_("Enter each school only once."))
+		self.check_patterns()
 		if self.enabled:
 			self.check_complete()
+
+	def check_patterns(self):
+		for line in self.schools:
+			for field, example in (("student_email", "name{#}@school.example"), ("virtual_account", "ABC{####}")):
+				pattern = line.get(field)
+				if pattern and fill_number(pattern, 1) == pattern:
+					frappe.throw(
+						_("Row {0}: {1} needs the place of the number, for example {2}").format(
+							line.idx, _(line.meta.get_label(field)), example
+						)
+					)
+			if line.student_email:
+				validate_email_address(fill_number(line.student_email, 1), throw=True)
 
 	def check_complete(self):
 		missing = [

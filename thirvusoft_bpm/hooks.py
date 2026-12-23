@@ -40,6 +40,7 @@ doctype_js = {
 				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js",
 				"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment.js",
 				"Student Group": "thirvusoft_bpm/custom/js/student_group.js",
+				"Student Applicant": "thirvusoft_bpm/custom/js/student_applicant.js",
 			}
 doctype_list_js = {
 	"Fees" : "thirvusoft_bpm/custom/js/fees_list.js",
