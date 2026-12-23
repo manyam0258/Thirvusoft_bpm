@@ -170,11 +170,27 @@ def make_group_name(edu_branch, academic_year, program, band, name_suffix=None):
 	return f"{edu_branch}-{academic_year}-{get_group_label(program)}{(name_suffix or '').strip()}-TB{band}"
 
 
+def get_free_group_name(name):
+	"""`name`, or the first free of `name`-1, `name`-2, ... when another group already has it."""
+	free, number = name, 0
+	while frappe.db.exists("Student Group", free):
+		number += 1
+		free = f"{name}-{number}"
+	return free
+
+
 @frappe.whitelist()
 def get_transport_group_name(edu_branch, academic_year, program, band, name_suffix=None):
-	"""Suggested name for a new Transport group (form)."""
+	"""Suggested name for a new Transport group (form): {name, taken_name, taken_by}. taken_name is the usual
+	name when another group (of type taken_by) already has it; name is then the next free one."""
 	frappe.has_permission("Student Group", "create", throw=True)
-	return make_group_name(edu_branch, academic_year, program, band, name_suffix)
+	usual = make_group_name(edu_branch, academic_year, program, band, name_suffix)
+	taken_by = frappe.db.get_value("Student Group", usual, "group_based_on")
+	return {
+		"name": get_free_group_name(usual),
+		"taken_name": usual if taken_by else None,
+		"taken_by": taken_by,
+	}
 
 
 # ------------------------------------------------------------------ Create Transport Groups (list action)
@@ -182,11 +198,20 @@ def get_transport_group_name(edu_branch, academic_year, program, band, name_suff
 
 @frappe.whitelist()
 def create_transport_groups(
-	edu_branch, academic_year, programs=None, bands=None, enrolled_from=None, name_suffix=None, preview=1
+	edu_branch,
+	academic_year,
+	programs=None,
+	bands=None,
+	enrolled_from=None,
+	name_suffix=None,
+	preview=1,
+	groups=None,
 ):
 	"""Create or update the Transport groups of a school and year: one group per program and band with
-	enrollments. preview=1 only reports what would happen. Existing Transport groups (same filters) are
-	updated; a group name already taken by another group is skipped."""
+	enrollments. preview=1 only reports what would happen and proposes a free name for every new group.
+	groups (with preview=0): the rows to save, [{program, band, group}], group being the name for a new
+	group. Without it every group is saved under its usual name. Existing Transport groups (same filters)
+	are updated and keep their name; a new group whose name is already taken is skipped."""
 	frappe.has_permission("Student Group", "create", throw=True)
 	frappe.has_permission("Program Enrollment", "read", throw=True)
 
@@ -199,10 +224,22 @@ def create_transport_groups(
 	if enrolled_from and not (name_suffix or "").strip():
 		frappe.throw(_("Give a Name Suffix for late-joiner groups (e.g. 1), so their names differ."))
 
+	chosen = None
+	if groups and not preview:
+		chosen = {
+			(row["program"], str(row["band"])): (row.get("group") or "").strip()
+			for row in frappe.parse_json(groups)
+		}
+
 	results = []
 	for program in sorted(programs):
 		for band in bands:
-			result = plan_group(edu_branch, academic_year, program, band, enrolled_from, name_suffix, preview)
+			if chosen is not None and (program, band) not in chosen:
+				continue
+			name = (chosen or {}).get((program, band)) or make_group_name(
+				edu_branch, academic_year, program, band, name_suffix
+			)
+			result = plan_group(edu_branch, academic_year, program, band, enrolled_from, name, preview)
 			if result:
 				results.append(result)
 	return results
@@ -242,27 +279,25 @@ def find_transport_group(edu_branch, academic_year, program, band, enrolled_from
 	)
 
 
-def plan_group(edu_branch, academic_year, program, band, enrolled_from, name_suffix, preview):
+def plan_group(edu_branch, academic_year, program, band, enrolled_from, name, preview):
 	"""Create or update one group (or, in preview, report what would happen). None when there is nothing to
 	create."""
+	row = {"program": program, "band": band}
+	notes = []
 	existing = find_transport_group(edu_branch, academic_year, program, band, enrolled_from)
 	if existing:
 		doc = frappe.get_doc("Student Group", existing)
 		action = "Update"
 	else:
-		name = make_group_name(edu_branch, academic_year, program, band, name_suffix)
 		students = get_transport_students(academic_year, program, edu_branch, band, enrolled_from=enrolled_from)
 		if not students:
 			return None
-		if frappe.db.exists("Student Group", name):
-			return {
-				"group": name,
-				"action": "Skip",
-				"students": len(students),
-				"note": _("Name used by another group ({0}); not changed.").format(
-					frappe.db.get_value("Student Group", name, "group_based_on")
-				),
-			}
+		taken_by = frappe.db.get_value("Student Group", name, "group_based_on")
+		if taken_by:
+			notes.append(_("{0} already exists ({1}).").format(name, _(taken_by)))
+			if not preview:
+				return {**row, "group": name, "action": "Skip", "students": len(students), "note": notes[0]}
+			name = get_free_group_name(name)
 		doc = frappe.get_doc(
 			{
 				"doctype": "Student Group",
@@ -278,15 +313,24 @@ def plan_group(edu_branch, academic_year, program, band, enrolled_from, name_suf
 		action = "Create"
 
 	counts = sync_students(doc)
-	result = {"group": doc.student_group_name, "action": action, **counts}
 	if action == "Update" and not counts["changed"]:
-		result["action"] = "No change"
+		action = "No change"
 	overlaps = get_overlaps(doc)
 	if overlaps:
-		result["note"] = _("Also active in other groups of this program: {0}").format(
-			", ".join(f"{group} ({len(students)})" for group, students in sorted(overlaps.items()))
+		notes.append(
+			_("Also active in other groups of this program: {0}").format(
+				", ".join(f"{group} ({len(students)})" for group, students in sorted(overlaps.items()))
+			)
 		)
-	if preview or result["action"] == "No change":
+	result = {
+		**row,
+		"group": doc.student_group_name,
+		"action": action,
+		**counts,
+		"overlap": bool(overlaps),
+		"note": " ".join(notes),
+	}
+	if preview or action == "No change":
 		return result
 
 	frappe.db.savepoint("transport_group")

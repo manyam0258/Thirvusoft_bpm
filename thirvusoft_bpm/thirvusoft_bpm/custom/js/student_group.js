@@ -52,7 +52,8 @@ function set_transport_requirements(frm) {
 	}
 }
 
-// New Transport group: propose the usual name (e.g. PPG-2027-GRADE II-TB2) unless the user typed one.
+// New Transport group: propose the usual name (e.g. PPG-2027-GRADE II-TB2), or the next free one when
+// another group has it, unless the user typed a name.
 function suggest_transport_group_name(frm) {
 	const doc = frm.doc;
 	if (!frm.is_new() || doc.group_based_on !== "Transport") return;
@@ -70,7 +71,20 @@ function suggest_transport_group_name(frm) {
 			},
 		})
 		.then((r) => {
-			frm.suggested_group_name = r.message;
-			frm.set_value("student_group_name", r.message);
+			const { name, taken_name, taken_by } = r.message;
+			frm.suggested_group_name = name;
+			frm.set_value("student_group_name", name);
+			if (taken_name) {
+				frappe.show_alert(
+					{
+						message: __(
+							"{0} already exists ({1}), so this group is named {2}. You can change the name. Bill only one of the two groups.",
+							[taken_name, __(taken_by), name].map(frappe.utils.escape_html)
+						),
+						indicator: "orange",
+					},
+					15
+				);
+			}
 		});
 }

@@ -334,11 +334,63 @@ class TestEnrollmentTransport(FrappeTestCase):
 		self.assertEqual((tb2["action"], tb2["added"]), ("Update", 1))
 		self.assertEqual(self.active(f"{BRANCH}-{YEAR}-{GRADE}-TB2"), {b, newcomer})
 
-	def test_create_transport_groups_skips_a_name_already_taken(self):
-		self.enroll(self.student(), band="4")
-		self.group(f"{BRANCH}-{YEAR}-{GRADE}-TB4", [])
-		result = student_group.create_transport_groups(BRANCH, YEAR, bands=["4"], preview=0)
-		self.assertEqual([row["action"] for row in result], ["Skip"])
+	def test_form_proposes_a_free_name(self):
+		usual = f"{BRANCH}-{YEAR}-{GRADE}-TB4"
+		proposed = student_group.get_transport_group_name(BRANCH, YEAR, GRADE, "4")
+		self.assertEqual((proposed["name"], proposed["taken_name"]), (usual, None))
+
+		self.group(usual, [])
+		proposed = student_group.get_transport_group_name(BRANCH, YEAR, GRADE, "4")
+		self.assertEqual(
+			(proposed["name"], proposed["taken_name"], proposed["taken_by"]), (f"{usual}-1", usual, "Activity")
+		)
+		self.group(f"{usual}-1", [])
+		self.assertEqual(
+			student_group.get_transport_group_name(BRANCH, YEAR, GRADE, "4")["name"], f"{usual}-2"
+		)
+
+	def test_create_transport_groups_never_touches_a_group_with_the_same_name(self):
+		student = self.student()
+		self.enroll(student, band="4")
+		usual = f"{BRANCH}-{YEAR}-{GRADE}-TB4"
+		self.group(usual, [])
+		args = {"edu_branch": BRANCH, "academic_year": YEAR, "bands": ["4"]}
+
+		[row] = student_group.create_transport_groups(**args, preview=1)
+		self.assertEqual((row["action"], row["group"]), ("Create", f"{usual}-1"))
+		self.assertIn(f"{usual} already exists (Activity)", row["note"])
+
+		[row] = student_group.create_transport_groups(**args, preview=0)  # usual name, not a chosen one
+		self.assertEqual(row["action"], "Skip")
+		self.assertEqual(self.active(usual), set())
+
+	def test_create_transport_groups_saves_the_chosen_rows_under_the_chosen_names(self):
+		a, b, c = self.student(), self.student(), self.student()
+		self.enroll(a, band="1")
+		self.enroll(b, band="2")
+		self.enroll(c, band="3")
+		args = {"edu_branch": BRANCH, "academic_year": YEAR, "preview": 0}
+		result = student_group.create_transport_groups(
+			**args,
+			groups=frappe.as_json(
+				[
+					{"program": GRADE, "band": "1", "group": " _ENR own name "},
+					{"program": GRADE, "band": "2", "group": "_ENR own name"},  # same name twice
+				]
+			),
+		)
+		self.assertEqual([row["action"] for row in result], ["Create", "Skip"])
+		self.assertEqual(self.active("_ENR own name"), {a})
+		self.assertEqual(frappe.db.count("Student Group", {"custom_edu_branch": BRANCH}), 1)
+
+		# the group is found again by its filters, whatever its name
+		newcomer = self.student()
+		self.enroll(newcomer, band="1")
+		[row] = student_group.create_transport_groups(
+			**args, groups=[{"program": GRADE, "band": "1", "group": "_ENR other name"}]
+		)
+		self.assertEqual((row["action"], row["group"]), ("Update", "_ENR own name"))
+		self.assertEqual(self.active("_ENR own name"), {a, newcomer})
 
 	def test_late_joiner_groups_need_a_name_suffix(self):
 		self.enroll(self.student(), band="5", date="2023-06-01")
@@ -355,4 +407,5 @@ class TestEnrollmentTransport(FrappeTestCase):
 		self.group("_ENR old band group", [student])
 		[row] = student_group.create_transport_groups(BRANCH, YEAR, bands=["6"], preview=1)
 		self.assertEqual(row["action"], "Create")
+		self.assertTrue(row["overlap"])
 		self.assertIn("_ENR old band group (1)", row["note"])
