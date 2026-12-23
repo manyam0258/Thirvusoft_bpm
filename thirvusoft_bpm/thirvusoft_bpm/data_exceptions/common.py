@@ -7,7 +7,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import getdate, nowdate
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.student_group import BANDS, TRANSPORT
 
@@ -43,16 +43,27 @@ def get_years_to_check(code):
 	return sorted({get_current_year(), *years})
 
 
-def get_year_window(year):
-	"""(start, end) of the days that count as this year. Years overlap by some days: those belong to the
-	year that started earlier."""
-	start, end = frappe.db.get_value("Academic Year", year, ["year_start_date", "year_end_date"])
-	earlier = frappe.get_all(
-		"Academic Year", filters={"year_start_date": ["<", start]}, pluck="year_end_date"
+def get_academic_years():
+	"""Academic Years that have their days, oldest first."""
+	return frappe.get_all(
+		"Academic Year",
+		filters={"year_start_date": ["is", "set"], "year_end_date": ["is", "set"]},
+		fields=["name", "year_start_date", "year_end_date"],
+		order_by="year_start_date asc, name asc",
 	)
-	if earlier := list(filter(None, earlier)):
-		start = max(start, getdate(add_days(max(earlier), 1)))
-	return start, end
+
+
+def get_manual_invoice_year(posting_date, enrollment_year, years):
+	"""The year of an invoice made without a Fee Schedule, from get_academic_years(). The posting date
+	decides. Its program enrollment is the student's newest one at the time it was made, so it only settles
+	the days that two years share (they overlap in March); without it those belong to the earlier year."""
+	if not posting_date:
+		return None
+	day = getdate(posting_date)
+	found = [year.name for year in years if year.year_start_date <= day <= year.year_end_date]
+	if enrollment_year in found:
+		return enrollment_year
+	return found[0] if found else None
 
 
 # ------------------------------------------------------------------ enrollments and groups

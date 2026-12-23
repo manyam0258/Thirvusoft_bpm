@@ -16,11 +16,12 @@ from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.bills import (
 	get_term_runs,
 )
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import (
+	get_academic_years,
 	get_edu_branches,
 	get_enrollments,
 	get_fee_accounts,
 	get_leaving_students,
-	get_year_window,
+	get_manual_invoice_year,
 	get_years_to_check,
 )
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.registry import check, row
@@ -226,8 +227,7 @@ def draft_invoice(days):
 	if not drafts:
 		return []
 
-	years = frappe.get_all("Academic Year", filters={"year_start_date": ["is", "set"]}, pluck="name")
-	windows = {year: get_year_window(year) for year in years}
+	years = get_academic_years()
 	submitted = {}  # year: get_submitted_by_type(year)
 	branches = get_edu_branches({draft.student for draft in drafts})
 
@@ -238,11 +238,10 @@ def draft_invoice(days):
 			problem = _("Draft credit note since {0}.").format(formatdate(made))
 		else:
 			problem = _("Draft since {0}.").format(formatdate(made))
-		year = draft.schedule_year if draft.fee_schedule else draft.enrollment_year
-		if not year and not draft.fee_schedule and draft.posting_date:
-			year = next(
-				(y for y, (start, end) in windows.items() if end and start <= draft.posting_date <= end), None
-			)
+		if draft.fee_schedule:
+			year = draft.schedule_year
+		else:
+			year = get_manual_invoice_year(draft.posting_date, draft.enrollment_year, years)
 		installment = draft.custom_installment_type
 		if year and installment and not draft.is_return:
 			if year not in submitted:

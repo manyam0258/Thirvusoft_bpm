@@ -9,31 +9,41 @@ from frappe.utils import getdate
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import FULL_YEAR  # noqa: F401  (for the checks)
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import TERM_INSTALLMENTS as TERMS
-from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import get_fee_accounts, get_year_window
+from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.common import (
+	get_academic_years,
+	get_fee_accounts,
+	get_manual_invoice_year,
+)
 
 
 def get_student_invoices(year):
 	"""Draft and submitted student invoices of the year, returns included. The year of an invoice is that of
-	its Fee Schedule; of a manual one that of its program enrollment, or else of its posting date."""
-	start, end = get_year_window(year)
-	return frappe.db.sql(
+	its Fee Schedule; of a manual one see get_manual_invoice_year."""
+	start, end = frappe.db.get_value("Academic Year", year, ["year_start_date", "year_end_date"])
+	invoices = frappe.db.sql(
 		"""
 		select si.name, si.student, si.customer, si.company, si.docstatus, si.is_return, si.posting_date,
 			si.creation, si.custom_installment_type, si.grand_total, si.outstanding_amount, si.debit_to,
 			si.fee_schedule, fs.program, fs.fee_structure,
-			fs.custom_installment_type as schedule_installment_type
+			fs.custom_installment_type as schedule_installment_type, pe.academic_year as enrollment_year
 		from `tabSales Invoice` si
 		left join `tabFee Schedule` fs on fs.name = si.fee_schedule
 		left join `tabProgram Enrollment` pe on pe.name = si.program_enrollment
 		where si.docstatus < 2 and ifnull(si.student, '') != ''
 			and (fs.academic_year = %(year)s
-				or (ifnull(si.fee_schedule, '') = '' and (pe.academic_year = %(year)s
-					or (pe.name is null and si.posting_date between %(start)s and %(end)s))))
+				or (ifnull(si.fee_schedule, '') = '' and si.posting_date between %(start)s and %(end)s))
 		order by si.posting_date, si.creation, si.name
 		""",
 		{"year": year, "start": start, "end": end},
 		as_dict=True,
 	)
+	years = get_academic_years()
+	return [
+		invoice
+		for invoice in invoices
+		if invoice.fee_schedule
+		or get_manual_invoice_year(invoice.posting_date, invoice.enrollment_year, years) == year
+	]
 
 
 def get_cancelled_by_credit_note(names):

@@ -236,10 +236,6 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 			with self.subTest(code=code):
 				self.assertEqual(self.find(code), [])
 
-	def test_year_windows_do_not_overlap(self):
-		self.assertEqual(common.get_year_window(OLD_YEAR), (day(500), day(190)))
-		self.assertEqual(common.get_year_window(YEAR), (day(189), day(-165)))
-
 	def test_tuition_items(self):
 		self.structure("_EXC FS Draft", SECOND, FEES, [("_EXC Draft Head", 5)], docstatus=0)
 		self.structure("_EXC FS Item", THIRD, FEES, [])
@@ -282,24 +278,42 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 
 		self.assertEqual({i.name for i in bills.get_student_invoices(YEAR)}, {scheduled, manual})
 
-	def test_year_of_a_manual_invoice_is_that_of_its_enrollment(self):
+	def test_year_of_a_manual_invoice(self):
+		"""The posting date decides; the enrollment only on days that two years share (day 200 to 190)."""
 		student = self.student()
 		old = self.enroll(student, days_ago=450, year=OLD_YEAR)
 		new = self.enroll(student)
-		early = self.invoice(student, days_ago=195, program_enrollment=new)  # before the new year
-		late = self.invoice(student, days_ago=10, program_enrollment=old)  # after the old one
-		gone = self.invoice(student, days_ago=20, program_enrollment="_EXC-Gone")
+		overlap_new = self.invoice(student, days_ago=195, program_enrollment=new)
+		overlap_none = self.invoice(student, days_ago=195)
+		overlap_gone = self.invoice(student, days_ago=195, program_enrollment="_EXC-Gone")
+		overlap_old = self.invoice(student, days_ago=195, program_enrollment=old)
+		# Made before the new enrollment existed.
+		first_bill = self.invoice(student, FIRST, days_ago=150, program_enrollment=old)
+		# Backdated, after the new enrollment was made.
+		last_bill = self.invoice(student, THIRD, days_ago=300, program_enrollment=new)
 
-		self.assertEqual({i.name for i in bills.get_student_invoices(YEAR)}, {early, gone})
-		self.assertEqual({i.name for i in bills.get_student_invoices(OLD_YEAR)}, {late})
+		self.assertEqual({i.name for i in bills.get_student_invoices(YEAR)}, {overlap_new, first_bill})
+		self.assertEqual(
+			{i.name for i in bills.get_student_invoices(OLD_YEAR)},
+			{overlap_none, overlap_gone, overlap_old, last_bill},
+		)
 
-	def test_b3_year_of_a_manual_draft_is_that_of_its_enrollment(self):
+	def test_b3_year_of_a_manual_draft(self):
 		student = self.student()
+		old = self.enroll(student, days_ago=450, year=OLD_YEAR)
 		new = self.enroll(student)
 		submitted = self.bill(student, FIRST)
-		draft = self.invoice(student, FIRST, days_ago=195, docstatus=0, program_enrollment=new)
+		drafts = [
+			self.invoice(student, FIRST, days_ago=195, docstatus=0, program_enrollment=new),
+			self.invoice(student, FIRST, days_ago=150, docstatus=0, program_enrollment=old),
+		]
+		of_last_year = self.invoice(student, FIRST, days_ago=300, docstatus=0, program_enrollment=new)
 
-		self.assertIn(f"{submitted} is already submitted", self.by_reference("B3")[draft, None])
+		rows = self.by_reference("B3")
+
+		for draft in drafts:
+			self.assertIn(f"{submitted} is already submitted", rows[draft, None])
+		self.assertNotIn("already submitted", rows[of_last_year, None])
 
 	def test_term_bills_and_runs(self):
 		billed, drafted, other = self.student(), self.student(), self.student()
