@@ -154,7 +154,7 @@ class TestAdmit(FrappeTestCase):
 		self.assertEqual([row.guardian for row in student.guardians], [applicant.guardians[0].guardian])
 		self.assertEqual([row.full_name for row in student.siblings], ["Adt Sibling"])
 		guardian = frappe.get_doc("Guardian", applicant.guardians[0].guardian)
-		self.assertEqual([row.student for row in guardian.ts_students], [student.name])
+		self.assertEqual([row.student for row in guardian.students], [student.name])
 
 		# One customer: the applicant's, with its entries
 		self.assertFalse(frappe.db.exists("Customer", applicant.name))

@@ -5,3 +5,4 @@ thirvusoft_bpm.patches.v15_1.remove_whatsapp_doctypes
 thirvusoft_bpm.patches.v15_1.set_bill_run_company_defaults
 thirvusoft_bpm.patches.v15_1.program_enrollment_transport_tab
 thirvusoft_bpm.patches.v15_1.fee_formats_without_print_designer
+thirvusoft_bpm.patches.v15_1.remove_unused_doctypes_and_report
