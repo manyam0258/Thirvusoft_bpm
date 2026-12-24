@@ -146,7 +146,6 @@ class CustomPaymentRequest(PaymentRequest):
         # --------------------------
         try:
             frappe.sendmail(**email_args)
-            self.db_set("email_sent", 1)
 
         except Exception as e:
             frappe.log_error(
@@ -185,7 +184,8 @@ class CustomPaymentRequest(PaymentRequest):
         self.company = reference_company
         self.payment_gateway_account = payment_gateway_account
         self.payment_account = payment_account
-        self.message = message or ""
+        if not self.flags.keep_message:  # a Bill Run brings its own text
+            self.message = message or ""
         # Note: in v15 you don't need to call set_payment_gateway_details (deprecated)
 
 
@@ -262,17 +262,21 @@ def get_advance_entries(doc,event):
         gl_entry = frappe.get_all('GL Entry',{'debit':['>',0],'is_cancelled':0,'credit':0,'party_type':doc.party_type,'party':doc.party,'against_voucher':doc.reference_name,'voucher_no':['!=',doc.reference_name]},['account','debit'])
         doc.advance_payments = []
         doc.total_advance_payment = 0
-        invoice.advance_payments = []
+        # Only the old Fees have this table: without the check such an invoice could never get a request (BILL-28).
+        has_table = invoice.meta.has_field('advance_payments')
+        if has_table:
+            invoice.advance_payments = []
         invoice.total_advance_payment = 0
         for entry in gl_entry:
             doc.append('advance_payments',{
                 'account':entry['account'],
                 'amount':entry['debit']
             })
-            invoice.append('advance_payments',{
-                'account':entry['account'],
-                'amount':entry['debit']
-            })
+            if has_table:
+                invoice.append('advance_payments',{
+                    'account':entry['account'],
+                    'amount':entry['debit']
+                })
             doc.total_advance_payment += entry['debit']
             invoice.total_advance_payment += entry['debit']
         invoice.save()
@@ -280,14 +284,20 @@ def get_advance_entries(doc,event):
 
     
     if doc.reference_doctype  in  ["Sales Invoice","Fees"]:
+        # A Bill Run decides itself whether the gateway charge is added, else the Company does.
+        add_charge = doc.flags.gateway_charge
+        if add_charge is None:
+            add_charge = frappe.db.get_value('Company',invoice_doc.company,'charges_applicable')
         #1.5 discount percentage
-        if doc.grand_total > 0 and frappe.db.get_value('Company',invoice_doc.company,'charges_applicable') and not doc.without_charges:
+        if doc.grand_total > 0 and add_charge and not doc.without_charges:
             doc.without_charges = doc.grand_total
             doc.grand_total =  ( doc.without_charges * (frappe.db.get_value('Company',invoice_doc.company,'razorpay_charges')/100)) + doc.without_charges
-        elif doc.grand_total > 0 and not frappe.db.get_value('Company',invoice_doc.company,'charges_applicable') and doc.without_charges:
+        elif doc.grand_total > 0 and not add_charge and doc.without_charges:
             doc.grand_total =  doc.without_charges
         #Non Payment Message
-        if doc.grand_total <= 0 and doc.payment_gateway_account:
+        if doc.flags.keep_message:
+            pass
+        elif doc.grand_total <= 0 and doc.payment_gateway_account:
             doc.message = frappe.db.get_value('Payment Gateway Account',doc.payment_gateway_account,'non_payment_message')
         elif doc.bulk_transaction:
             doc.message = frappe.db.get_value('Payment Gateway Account',doc.payment_gateway_account,'default_message_for_bulk_payment_remainder')
@@ -491,12 +501,31 @@ def make_payment_request_for(**args):
     """Create a Payment Request using the reference company's gateway account
     and its net payable amount. Not whitelisted: callers must have already
     checked permissions (HTTP wrapper above, or a permission-checked bulk job)."""
+    args = frappe._dict(args or {})
+    pr = build_payment_request(args)
+    if args.get("mute_email") or args.get("order_type") == "Shopping Cart":
+        pr.flags.mute_email = True
+
+    pr.insert(ignore_permissions=True)
+    if args.get("submit_doc"):
+        pr.submit()
+
+    if args.get("order_type") == "Shopping Cart":
+        frappe.db.commit()
+        frappe.local.response["type"] = "redirect"
+        frappe.local.response["location"] = pr.get_payment_url()
+
+    return pr if args.get("return_doc") else pr.as_dict()
+
+
+def build_payment_request(args):
+    """The new Payment Request of `make_payment_request_for`, not saved yet."""
     from frappe.utils import flt
     from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
     from erpnext.accounts.doctype.payment_request.payment_request import get_party_bank_account
     from erpnext.accounts.doctype.payment_request.payment_request import get_dummy_message
 
-    args = frappe._dict(args or {})
+    args = frappe._dict(args)
     ref_doc = frappe.get_doc(args.dt, args.dn)
     args.company = ref_doc.company
 
@@ -579,21 +608,4 @@ def make_payment_request_for(**args):
     for dim in get_accounting_dimensions():
         pr.update({dim: ref_doc.get(dim)})
 
-    if args.get("mute_email") or args.get("order_type") == "Shopping Cart":
-        pr.flags.mute_email = True
-
-    pr.insert(ignore_permissions=True)
-    if args.get("submit_doc"):
-        pr.submit()
-
-    if args.get("order_type") == "Shopping Cart":
-        frappe.db.commit()
-        frappe.local.response["type"] = "redirect"
-        frappe.local.response["location"] = pr.get_payment_url()
-
-    return pr if args.get("return_doc") else pr.as_dict()
-
-
-
-
-    
+    return pr

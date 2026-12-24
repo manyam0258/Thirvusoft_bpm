@@ -35,23 +35,19 @@ frappe.listview_settings['Sales Invoice'] = {
                     frappe.throw(__("Payment Request can only be generated from a submitted document"));
                 }
             }
-            console.log("list_of_docs",list_of_docs)
-            frappe.confirm(__("Do you want to Trigger Bulk Payment Request?"),
-            function() {
-				frappe.call({
-                    method:"thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.trigger_bulk_message",
-                    args:{
-						'list_of_docs':list_of_docs
-					},
-					callback:function(frm){
-                        // frappe.show_alert({message:__('Payment Request Created Successfully'), indicator:'green'});
-                    }
-                })
-			},
-			function() {
-                console.log("Operation Aborted")
-            }
-        )
+			frappe.call({
+				method: "thirvusoft_bpm.thirvusoft_bpm.bill_runs.run.make_runs",
+				args: { invoices: list_of_docs },
+				freeze: true,
+				freeze_message: __("Checking the invoices"),
+			}).then(({ message: runs }) => {
+				if (runs.length === 1) {
+					frappe.set_route("Form", "Bill Run", runs[0]);
+				} else {
+					// Full Year and each installment become a run of their own.
+					frappe.set_route("List", "Bill Run", { name: ["in", runs] });
+				}
+			});
         })
 		list_view.page.add_actions_menu_item(__("Set Advance"), function() {
             const selected_docs = list_view.get_checked_items();

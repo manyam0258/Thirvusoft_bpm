@@ -20,6 +20,8 @@ PRODUCTION_ONLY_FETCH_SOURCES = (
 	("Item", "gst_hsn_code", "Data", None),
 	("Item", "is_nil_exempt", "Check", None),
 	("Item", "is_non_gst", "Check", None),
+	# Core has it from v16 on. The code looks the gateway account of a school up with it.
+	("Payment Gateway Account", "company", "Link", "Company"),
 	("Student", "virtual_account", "Data", None),
 	("Supplier", "gst_transporter_id", "Data", None),
 )
