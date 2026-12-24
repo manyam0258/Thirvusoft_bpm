@@ -1,0 +1,79 @@
+{#- Fee invoice for parents. show_cash_discount, show_line_discounts and advance_field are set in the lines above. -#}
+{%- set logo = frappe.db.get_value("Letter Head", doc.letter_head, "image") if doc.letter_head else "" -%}
+{%- set program = frappe.db.get_value("Program", doc.program, "program_name") if doc.program else "" -%}
+
+{%- macro detail(label, value) -%}
+<div class="fee-detail">{% if value %}<b>{{ _(label) }} :</b> {{ value | e }}{% else %}&nbsp;{% endif %}</div>
+{%- endmacro -%}
+
+{%- macro total(label, fieldname, bold=False) -%}
+<tr{% if bold %} class="fee-strong"{% endif %}><td class="fee-label">{{ _(label) }} :</td><td class="fee-amount">{{ doc.get_formatted(fieldname) }}</td></tr>
+{%- endmacro -%}
+
+<div class="fee-invoice">
+	<div class="fee-logo">{% if logo %}<img src="{{ logo | e }}" alt="">{% endif %}</div>
+	<div class="fee-title">{{ _("Fees") }}</div>
+	<div class="fee-line"></div>
+
+	<table class="fee-details">
+		<tr>
+			<td class="fee-left">
+				{{ detail("Admission No", doc.student) }}
+				{{ detail("Student Name", doc.student_name) }}
+				{{ detail("Program", program) }}
+				{{ detail("Installment", doc.custom_installment_type) }}
+			</td>
+			<td>
+				{{ detail("Invoice No", doc.name) }}
+				{{ detail("Date", doc.get_formatted("posting_date")) }}
+				{{ detail("Due Date", doc.get_formatted("due_date")) }}
+			</td>
+		</tr>
+	</table>
+
+	<div class="fee-line"></div>
+	<div class="fee-lines">
+		<table class="fee-items {{ 'fee-with-discount' if show_line_discounts else 'fee-plain' }}">
+			<thead>
+				<tr>
+					<th class="c-sl">{{ _("Sl") }}</th>
+					<th class="c-item">{{ _("Fee Component") }}</th>
+					<th class="c-fee fee-amount">{{ _("Fee Amount") }}</th>
+					{%- if show_line_discounts %}
+					<th class="c-pct">{{ _("Discount (%)") }}</th>
+					<th class="c-disc fee-amount">{{ _("Discount Amount") }}</th>
+					<th class="fee-amount">{{ _("Net Amount") }}</th>
+					{%- endif %}
+				</tr>
+			</thead>
+			<tbody>
+				{%- for row in doc.items %}
+				<tr>
+					<td class="c-sl">{{ row.idx }}</td>
+					<td>{{ row.item_code | e }}</td>
+					{%- if show_line_discounts %}
+					<td class="fee-amount">{{ row.get_formatted("price_list_rate") }}</td>
+					<td class="c-pct">{{ row.get_formatted("discount_percentage") }}</td>
+					<td class="fee-amount">{{ row.get_formatted("discount_amount") }}</td>
+					<td class="fee-amount">{{ row.get_formatted("amount") }}</td>
+					{%- else %}
+					<td class="fee-amount">{{ row.get_formatted("rate") }}</td>
+					{%- endif %}
+				</tr>
+				{%- endfor %}
+			</tbody>
+		</table>
+	</div>
+
+	<table class="fee-totals">
+		{{ total("Invoice Total", "total", True) }}
+		{%- if show_cash_discount %}
+		{{ total("Cash Discount @ 5% (Less)", "discount_amount") }}
+		{%- endif %}
+		{{ total("Advance Adjusted (Less)", advance_field) }}
+		{{ total("Past Dues (Add)", "custom_previous_outstanding_amount") }}
+	</table>
+	<table class="fee-totals fee-net">
+		{{ total("Net Payable", "custom_net_payable", True) }}
+	</table>
+</div>
