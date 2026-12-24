@@ -4,14 +4,9 @@ authors = [
     { name = "BPM", email = "thirvusoft@gmail.com" },
 ]
 description = "Thirvusoft BPM - Education-institution customizations for ERPNext"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 readme = "README.md"
-dependencies = [
-    # PKG-03: Frappe Cloud benches seed setuptools>=82, which dropped pkg_resources.
-    # frappe 15.70 (google-api-python-client 2.2, Dropbox) and payments (razorpay 1.x)
-    # still import it. Remove after frappe >=15.100 and payments >=15.0.1.
-    "setuptools>=71,<81",
-]
+dependencies = []
 dynamic = ["version"]
 
 [build-system]
@@ -19,11 +14,11 @@ requires = ["flit_core >=3.4,<4"]
 build-backend = "flit_core.buildapi"
 
 [tool.bench.frappe-dependencies]
-frappe = ">=15.0.0-dev,<16.0.0"
+frappe = ">=16.0.0-dev,<17.0.0"
 
 [tool.ruff]
 line-length = 110
-target-version = "py310"
+target-version = "py314"
 extend-exclude = ["thirvusoft_bpm/thirvusoft_bpm/code_backup"]
 
 [tool.ruff.lint]

@@ -6,7 +6,7 @@ Run only on an empty test site, never on a site with production data:
 
 import frappe
 from education.education.test_utils import create_academic_year
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 
 from thirvusoft_bpm.patches.v15_1.program_enrollment_transport_tab import place_fields
 from thirvusoft_bpm.thirvusoft_bpm.custom.py import bill_run, student_group

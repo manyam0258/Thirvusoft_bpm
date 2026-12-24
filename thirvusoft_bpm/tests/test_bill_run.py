@@ -23,7 +23,7 @@ from education.education.test_utils import (
 	create_student,
 	create_student_group,
 )
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import add_days, flt, nowdate
 
 from thirvusoft_bpm.patches.v15_1 import set_bill_run_company_defaults

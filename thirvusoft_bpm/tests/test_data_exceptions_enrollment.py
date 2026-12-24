@@ -9,7 +9,7 @@ Run only on an empty test site, never on a site with production data:
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import add_days, formatdate, getdate, now_datetime, nowdate
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import common, register, registry

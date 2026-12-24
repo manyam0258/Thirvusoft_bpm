@@ -47,7 +47,7 @@ def create_payment_request(list_of_docs=None):
                 filters = {'student':fees_doc.student,'outstanding_amount':['!=',0],'docstatus':1}
                 if fees_doc.name:
                     filters.update({'name':['!=',fees_doc.name]})
-                sum = frappe.get_all('Fees',filters,['sum(outstanding_amount) as sum'])
+                sum = frappe.get_all('Fees',filters,[{'SUM': 'outstanding_amount', 'as': 'sum'}])
                 previous_outstanding_amount = sum[0].get('sum') if sum else 0
                 # doc.grand_total += previous_outstanding_amount
                 doc.grand_total = fees_doc.net_payable
@@ -93,7 +93,7 @@ def previous_outstanding_amount(doc,event):
         filters.update({'receivable_account':['=',frappe.db.get_value("Company",doc.company,'outstanding_receivable_account')]})
         filters_db  += f" and gl.account = '{frappe.db.get_value('Company',doc.company,'outstanding_receivable_account')}' "
 
-    # sum = frappe.get_all('Fees',filters,['sum(outstanding_amount) as sum'])
+    # sum = frappe.get_all('Fees',filters,[{'SUM': 'outstanding_amount', 'as': 'sum'}])
     # Credit Debit from GL
     sum  = frappe.db.sql(f'''
         select sum(gl.debit) as debit, sum(gl.credit) as credit

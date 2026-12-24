@@ -9,7 +9,7 @@ from unittest.mock import patch
 import frappe
 from frappe.handler import is_valid_http_method
 from frappe.model.mapper import get_mapped_doc
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import add_days, getdate, nowdate
 
 from thirvusoft_bpm.tests.utils import ensure_production_only_fields

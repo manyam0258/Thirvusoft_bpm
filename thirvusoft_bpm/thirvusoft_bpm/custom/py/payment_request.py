@@ -211,12 +211,10 @@ class CustomPaymentRequest(PaymentRequest):
 
 from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
 
-def custom_validate_payment_request_amount(self):
-    if self.reference_doctype and self.reference_name:
-        ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
-        existing_payment_request_amount = get_existing_payment_request_amount(ref_doc)
-
-    ref_doc = frappe.get_doc(self.reference_doctype, self.reference_name)
+def custom_validate_payment_request_amount(self, ref_doc=None):
+    # ERPNext v16 passes the document, v15 does not.
+    ref_doc = ref_doc or frappe.get_doc(self.reference_doctype, self.reference_name)
+    existing_payment_request_amount = flt(get_existing_payment_request_amount(ref_doc))
     if not hasattr(ref_doc, "order_type") or ref_doc.order_type != "Shopping Cart":
         ref_amount = get_amount(ref_doc, self.payment_account)
 

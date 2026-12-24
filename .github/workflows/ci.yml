@@ -128,6 +128,6 @@ jobs:
 
       - name: Run tests
         working-directory: /home/runner/frappe-bench
-        run: bench --site test_site run-tests --app thirvusoft_bpm --skip-test-records
+        run: bench --site test_site run-tests --app thirvusoft_bpm
         env:
           TYPE: server

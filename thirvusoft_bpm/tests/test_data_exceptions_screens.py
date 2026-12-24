@@ -9,9 +9,9 @@ import json
 from unittest.mock import patch
 
 import frappe
-from frappe.desk.desktop import Workspace, get_workspace_sidebar_items
+from frappe.desk.desktop import Workspace, get_workspaces
 from frappe.desk.doctype.number_card.number_card import get_result
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import add_days, now_datetime
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import setup
@@ -200,7 +200,8 @@ class TestCards(ScreenCase):
 
 		for user, seen in ((ACCOUNTS, True), (ACADEMICS, True), (NOBODY, False)):
 			frappe.set_user(user)
-			pages = [page["name"] for page in get_workspace_sidebar_items()["pages"]]
+			frappe.local.request_cache.clear()  # the pages are remembered for one request, whoever asks
+			pages = [page["name"] for page in get_workspaces()["pages"]]
 			self.assertEqual("Exceptions" in pages, seen, user)
 
 

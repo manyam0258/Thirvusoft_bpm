@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.handler import is_valid_http_method
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils.synchronization import LockTimeoutError
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import register, registry, setup

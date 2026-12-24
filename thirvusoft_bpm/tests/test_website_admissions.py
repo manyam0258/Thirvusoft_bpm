@@ -10,7 +10,7 @@ from unittest.mock import patch
 import frappe
 import requests
 from frappe.handler import is_valid_http_method
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import getdate
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import registry

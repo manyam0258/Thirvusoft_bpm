@@ -1,10 +1,19 @@
 import frappe
 import json
 from frappe import _
-from frappe.utils import call_hook_method
+from frappe.utils import get_url
 from frappe.utils.password import get_decrypted_password
 from frappe.utils.data import urlencode
-from frappe.integrations.utils import make_get_request, make_post_request
+from frappe.integrations.utils import create_request_log, make_get_request, make_post_request
+
+
+def custom_get_payment_url(self, **kwargs):
+    """
+    Payments v16 first creates an order at Razorpay with the key of Razorpay Settings.
+    Each company has its own key, and our checkout page pays without an order.
+    """
+    integration_request = create_request_log(kwargs, service_name="Razorpay")
+    return get_url(f"./razorpay_checkout?token={integration_request.name}")
 
 
 def custom_authorize_payment(self):
@@ -155,7 +164,7 @@ def monkey_patch_razorpay():
     from payments.payment_gateways.doctype.razorpay_settings.razorpay_settings import RazorpaySettings
     from payments.payment_gateways.doctype.razorpay_settings import razorpay_settings
 
-    # Monkey patch all 3 methods
+    RazorpaySettings.get_payment_url = custom_get_payment_url
     RazorpaySettings.authorize_payment = custom_authorize_payment
     razorpay_settings.capture_payment = custom_capture_payment
     razorpay_settings.validate_payment_callback = custom_validate_payment_callback  # 🔥 Patch here

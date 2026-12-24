@@ -22,7 +22,7 @@ from education.education.test_utils import (
 	create_student_group,
 )
 from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import add_days, formatdate, getdate, now_datetime, nowdate
 
 from thirvusoft_bpm.tests.utils import ensure_production_only_fields

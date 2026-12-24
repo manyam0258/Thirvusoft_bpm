@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import frappe
 from bs4 import BeautifulSoup
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import add_days, add_to_date, format_datetime, formatdate, getdate, now_datetime
 
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import digest, registry, setup

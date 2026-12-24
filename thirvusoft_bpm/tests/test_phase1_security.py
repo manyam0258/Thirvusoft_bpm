@@ -8,7 +8,7 @@ import ast
 import os
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py import razorpay_checkout, sales_invoice
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import (
