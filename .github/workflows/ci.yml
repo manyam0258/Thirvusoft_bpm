@@ -1,20 +1,17 @@
 name: CI
 
-# Adapted from Frappe's app CI template (frappe/utils/boilerplate.py), pinned to
-# the versions running in production: Frappe/ERPNext/HRMS/Payments version-15,
-# Education at the exact commit installed on the bench.
+# Checks for the version-16 branch: Frappe, ERPNext, HRMS, Payments and Education at the
+# tip of their own version-16 branches (Python 3.14, Node 24, MariaDB 11.8, as in Frappe's own CI).
+# The checks for version 15 are in the same file on the other branches.
 
 on:
   push:
-    branches: [main, develop]
+    branches: [version-16]
   pull_request:
 
 concurrency:
   group: ci-thirvusoft_bpm-${{ github.event.number || github.ref }}
   cancel-in-progress: true
-
-env:
-  EDUCATION_COMMIT: 64f03fd8b3f659640db2ce1cf353bd6a66d1df2f
 
 jobs:
   lint:
@@ -25,7 +22,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: "Ruff (blocking: undefined names)"
         run: |
@@ -54,9 +51,9 @@ jobs:
         ports:
           - 11000:6379
       mariadb:
-        image: mariadb:10.6
+        image: mariadb:11.8
         env:
-          MYSQL_ROOT_PASSWORD: root
+          MARIADB_ROOT_PASSWORD: root
         ports:
           - 3306:3306
         options: --health-cmd="mariadb-admin ping" --health-interval=5s --health-timeout=2s --health-retries=5
@@ -66,11 +63,11 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: 24
 
       - uses: actions/cache@v4
         with:
@@ -80,14 +77,15 @@ jobs:
 
       - name: Install MariaDB client
         run: |
-          sudo apt-get update && sudo apt-get install -y mariadb-client
+          # libmariadb-dev and pkg-config: Frappe 16 builds the mysqlclient package
+          sudo apt-get update && sudo apt-get install -y mariadb-client libmariadb-dev pkg-config
           # Newer MariaDB clients require TLS by default; the CI service has none (as in Frappe's own template)
           printf "[client]\nskip-ssl\n" > ~/.my.cnf
 
       - name: Setup bench
         run: |
           pip install frappe-bench
-          bench init --frappe-branch version-15 --skip-redis-config-generation --skip-assets --python "$(which python)" ~/frappe-bench
+          bench init --frappe-branch version-16 --skip-redis-config-generation --skip-assets --python "$(which python)" ~/frappe-bench
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL character_set_server = 'utf8mb4'"
           mariadb --host 127.0.0.1 --port 3306 -u root -proot -e "SET GLOBAL collation_server = 'utf8mb4_unicode_ci'"
 
@@ -97,16 +95,10 @@ jobs:
           bench set-config -g redis_cache redis://127.0.0.1:13000
           bench set-config -g redis_queue redis://127.0.0.1:11000
           bench set-config -g redis_socketio redis://127.0.0.1:13000
-          bench get-app --branch version-15 erpnext
-          bench get-app --branch version-15 hrms
-          bench get-app --branch version-15 payments
-          # Install Education at the production commit directly. Installing the develop tip first
-          # runs its frontend yarn install, which now needs Node >= 20.19 and breaks the job.
-          git init -q /tmp/education
-          git -C /tmp/education fetch -q --depth 1 https://github.com/frappe/education.git "$EDUCATION_COMMIT"
-          git -C /tmp/education checkout -q -b ci-pinned FETCH_HEAD
-          bench get-app --branch ci-pinned /tmp/education
-          test "$(git -C apps/education rev-parse HEAD)" = "$EDUCATION_COMMIT"
+          bench get-app --branch version-16 erpnext
+          bench get-app --branch version-16 hrms
+          bench get-app --branch version-16 payments
+          bench get-app --branch version-16 education
           bench get-app thirvusoft_bpm "$GITHUB_WORKSPACE"
           bench setup requirements --dev
         env:
@@ -128,6 +120,10 @@ jobs:
 
       - name: Run tests
         working-directory: /home/runner/frappe-bench
-        run: bench --site test_site run-tests --app thirvusoft_bpm
+        run: |
+          set -o pipefail
+          bench --site test_site run-tests --app thirvusoft_bpm 2>&1 | tee /tmp/tests.log
+          # Frappe 16 also ends without an error when it found no test at all
+          grep -qE "Ran [1-9][0-9]* tests? in" /tmp/tests.log
         env:
           TYPE: server
