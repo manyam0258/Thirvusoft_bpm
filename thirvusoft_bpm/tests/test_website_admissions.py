@@ -330,6 +330,12 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		(father,) = self.applicant(1).guardians
 		self.assertEqual((father.guardian_name, father.relation), ("Nomail Parent", "Father"))
 
+	def test_app_does_not_ship_the_applicant_series(self):
+		# Staff change it every year. What the app ships would come back at every deploy.
+		path = frappe.get_app_path("thirvusoft_bpm", "thirvusoft_bpm", "custom", "student_applicant.json")
+		setters = frappe.get_file_json(path)["property_setters"]
+		self.assertNotIn("naming_series", [setter["field_name"] for setter in setters])
+
 	def test_long_address(self):
 		address = "Flat 12, " + "Very Long Road Name, " * 20
 		self.website.registrations = [registration(1, address=address)]
