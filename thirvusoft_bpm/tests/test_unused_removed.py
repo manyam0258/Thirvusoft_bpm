@@ -1,8 +1,9 @@
-"""CLN-01: unused doctypes and the old Student Balance report are gone; Education's guardian list still works."""
+"""CLN-01, CLN-02: unused doctypes and the reports on the old Fees are gone; Education's guardian list still works."""
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from thirvusoft_bpm.patches.v15_1 import remove_fees_receivable_report as fees_patch
 from thirvusoft_bpm.patches.v15_1 import remove_unused_doctypes_and_report as patch
 
 
@@ -53,3 +54,34 @@ class TestUnusedRemoved(FrappeTestCase):
 		self.assertEqual(
 			str(frappe.db.get_value("Guardian", father, "modified")), "2020-01-01 00:00:00"
 		)
+
+	def test_fees_receivable_report_goes_with_what_uses_it(self):
+		self.assertFalse(frappe.db.exists("Report", fees_patch.REPORT))
+
+		def add_card(name, report):
+			card = {"doctype": "Number Card", "label": name, "type": "Report", "report_name": report}
+			card.update({"function": "Count", "report_field": "x", "filters_json": "{}"})
+			return frappe.get_doc(card).insert(ignore_links=True).name
+
+		def add_saved_report(name, base):
+			report = {"doctype": "Report", "report_name": name, "reference_report": base, "ref_doctype": "Fees"}
+			report.update({"report_type": "Custom Report", "is_standard": "No", "json": "{}"})
+			return frappe.get_doc(report).insert(ignore_links=True).name
+
+		card, other_card = add_card(fees_patch.CARD, fees_patch.REPORT), add_card("Cln Card", "General Ledger")
+		saved = add_saved_report(fees_patch.SAVED_REPORT, fees_patch.REPORT)
+		dashboard = frappe.get_doc({"doctype": "Dashboard", "dashboard_name": "Cln Dashboard"})
+		dashboard.update({"cards": [{"card": other_card}, {"card": card}]})
+		dashboard.insert(ignore_mandatory=True)
+
+		fees_patch.execute()
+		self.assertFalse(frappe.db.exists("Number Card", card))
+		self.assertFalse(frappe.db.exists("Report", saved))
+		self.assertEqual([row.card for row in dashboard.reload().cards], [other_card])
+
+		# The same names used for something else are left alone
+		card = add_card(fees_patch.CARD, "General Ledger")
+		saved = add_saved_report(fees_patch.SAVED_REPORT, "General Ledger")
+		fees_patch.execute()
+		self.assertTrue(frappe.db.exists("Number Card", card))
+		self.assertTrue(frappe.db.exists("Report", saved))
