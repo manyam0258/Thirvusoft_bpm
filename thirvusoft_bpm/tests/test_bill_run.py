@@ -167,6 +167,31 @@ class TestBillRun(FrappeTestCase):
 		self.assertFalse(schedule.custom_installment_type)
 		self.assertEqual(schedule.cost_center, self.annual_structure.cost_center)
 
+	def test_letterhead_comes_from_the_company(self):
+		"""BILL-27: new schedules start with the letterhead that is the default for the whole site."""
+		own, site_default = (self.make_letterhead(name) for name in ("_BILL27 Own", "_BILL27 Site Default"))
+		frappe.db.set_value("Company", COMPANY, "default_letter_head", own)
+
+		schedule = get_fee_structure(self.term_structure.name)
+		schedule.letter_head = site_default
+		schedule.due_date = add_days(nowdate(), 2)
+		schedule.custom_installment_type = "Installment I"
+		schedule.append("student_groups", {"student_group": GROUP})
+		schedule.save()
+		self.assertEqual(schedule.letter_head, own)
+		self.assertEqual(self.make_invoice(schedule).letter_head, own)
+
+		# A company without a letterhead prints none, not the one of another school.
+		frappe.db.set_value("Company", COMPANY, "default_letter_head", None)
+		schedule = self.make_schedule(self.term_structure, "Installment II")
+		self.assertFalse(schedule.letter_head)
+
+	def make_letterhead(self, name):
+		# db_insert: a normal insert makes the first letterhead of an empty site its default for all tests.
+		values = {"name": name, "letter_head_name": name, "source": "HTML", "content": name}
+		frappe.get_doc({"doctype": "Letter Head", **values}).db_insert()
+		return name
+
 	# ------------------------------------------------------------ Sales Invoice
 
 	def test_full_year_invoice(self):
