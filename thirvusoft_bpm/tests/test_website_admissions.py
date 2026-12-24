@@ -305,7 +305,7 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		).insert()
 		student.reload()  # Education wrote the customer to it
 		student.save()
-		listed = [row.student for row in frappe.get_doc("Guardian", father).ts_students]
+		listed = [row.student for row in frappe.get_doc("Guardian", father).students]
 		self.assertEqual(listed, [student.name])
 
 	def test_who_is_the_same_parent(self):

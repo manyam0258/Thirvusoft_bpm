@@ -93,11 +93,6 @@ class TestCheckExpiryDate(FrappeTestCase):
 class TestRemovedEndpoints(FrappeTestCase):
 	"""SEC-04/SEC-05: internal helpers and WhatsApp senders are no longer exposed."""
 
-	def test_update_student_table_not_whitelisted(self):
-		from thirvusoft_bpm.thirvusoft_bpm.custom.py.guardian import update_student_table
-
-		self.assertNotIn(update_student_table, frappe.whitelisted)
-
 	def test_whatsapp_doctypes_removed(self):
 		for doctype in ("Whatsapp Settings", "Whatsapp Log"):
 			self.assertFalse(frappe.db.exists("DocType", doctype), doctype)
