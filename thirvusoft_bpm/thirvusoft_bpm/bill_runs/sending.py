@@ -23,9 +23,11 @@ from thirvusoft_bpm.thirvusoft_bpm.bill_runs.checks import (
 	RUN,
 	SENT,
 	evaluate,
+	get_bill,
 	get_gateway_account,
 	get_net_payable,
 )
+from thirvusoft_bpm.thirvusoft_bpm.custom.py import full_year
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import build_payment_request
 
 MAX_FAILURES = 10  # in a row: then something is wrong for everybody, for example no PDF can be made
@@ -101,7 +103,8 @@ def send_invoice(run, name):
 
 	row = frappe.get_doc(ROW, name, for_update=True)
 	# Two runs can hold the same invoice: the second one waits here and then finds the request of the first.
-	frappe.db.get_value("Sales Invoice", row.sales_invoice, "name", for_update=True)
+	doctype, bill = get_bill(row)
+	frappe.db.get_value(doctype, bill, "name", for_update=True)
 	if not is_ready(run, row):
 		return
 	request = make_request(run, row)
@@ -120,13 +123,22 @@ def is_ready(run, row):
 
 
 def make_pdf(row):
-	invoice = frappe.get_doc("Sales Invoice", row.sales_invoice)
+	doctype, name = get_bill(row)
+	if doctype == "Sales Order":
+		order = frappe.get_doc(doctype, name)
+		full_year.update_amounts(order)
+		return attach_bill(order)
+	invoice = frappe.get_doc(doctype, name)
 	# The PDF and the text show the amount kept on the invoice, which can be older than the last payment.
 	net = get_net_payable(invoice, frappe.db.get_value("Company", row.company, "enable_prevoius_amount"))
 	if abs(net - flt(invoice.custom_net_payable)) > 0.01:
 		invoice.db_set("custom_net_payable", net, update_modified=False)
+	return attach_bill(invoice)
+
+
+def attach_bill(bill):
 	return frappe.attach_print(
-		"Sales Invoice", invoice.name, file_name=invoice.name, print_format=get_print_format(invoice)
+		bill.doctype, bill.name, file_name=bill.name, print_format=get_print_format(bill), doc=bill
 	)
 
 
@@ -172,18 +184,22 @@ def set_flags(run, request):
 
 def build_request(run, row):
 	"""The Payment Request of a row, not saved. Also used for the preview."""
-	invoice = frappe.get_doc("Sales Invoice", row.sales_invoice)
+	invoice = get_bill_to_send(row)
 	request = build_payment_request(
-		{"dt": "Sales Invoice", "dn": invoice.name, "party_type": "Customer", "party": invoice.customer}
+		{"dt": invoice.doctype, "dn": invoice.name, "party_type": "Customer", "party": invoice.customer}
 	)
 	set_flags(run, request)
-	previous_dues = frappe.db.get_value("Company", run.company, "enable_prevoius_amount")
+	if invoice.doctype == "Sales Order":
+		net, valid_until = invoice.custom_net_payable, invoice.delivery_date
+	else:
+		previous_dues = frappe.db.get_value("Company", run.company, "enable_prevoius_amount")
+		net, valid_until = get_net_payable(invoice, previous_dues), invoice.due_date
 	subject, message = get_texts(run, row.amount)
 	request.update(
 		{
-			"grand_total": get_net_payable(invoice, previous_dues),  # the charge is added on insert
+			"grand_total": net,  # the charge is added on insert
 			"email_to": row.email_to,
-			"expiry_date": run.expiry_date or invoice.due_date,
+			"expiry_date": run.expiry_date or valid_until,
 			"mode_of_payment": "Gateway",
 			"print_format": get_print_format(invoice),
 			"message": message,
@@ -192,6 +208,12 @@ def build_request(run, row):
 	if subject:
 		request.subject = frappe.render_template(subject, {"doc": invoice})
 	return request
+
+
+def get_bill_to_send(row):
+	"""The bill with the amounts of today. Not saved, because the preview uses it too."""
+	bill = frappe.get_doc(*get_bill(row))
+	return full_year.prepare_for_mail(bill) if bill.doctype == "Sales Order" else bill
 
 
 def get_texts(run, amount):
@@ -205,6 +227,8 @@ def get_texts(run, amount):
 
 
 def get_print_format(invoice):
+	if invoice.doctype == "Sales Order":
+		return full_year.get_print_format(invoice)
 	installment_type = (invoice.custom_installment_type or "").strip()
 	if not installment_type:
 		return None

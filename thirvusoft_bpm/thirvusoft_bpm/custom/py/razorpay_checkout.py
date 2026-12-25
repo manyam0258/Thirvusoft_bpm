@@ -3,6 +3,15 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import getdate, nowdate
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py import full_year
+
+
+def get_refusal(payment_request):
+	"""BILL-22: a family pays the Full Year or Installment I, never both."""
+	message = full_year.get_refusal(payment_request)
+	return [message, "Closed"] if message else True
+
+
 def invalid_link():
 	return [_("This payment link is not valid."), "Invalid"]
 
@@ -52,4 +61,4 @@ def check_expiry_date(token: str):
 			)
 		return [message or _("This payment link has expired."), "Expired"]
 
-	return True
+	return get_refusal(request.reference_docname)

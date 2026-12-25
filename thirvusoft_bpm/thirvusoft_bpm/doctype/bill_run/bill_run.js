@@ -147,7 +147,11 @@ function get_table(rows, doc) {
 			(row) => `<tr>
 				<td>${link("Student", row.student, row.student_name)}</td>
 				<td>${escape(row.program || "")}</td>
-				<td>${link("Sales Invoice", row.sales_invoice)}</td>
+				<td>${
+					row.sales_order
+						? link("Sales Order", row.sales_order)
+						: link("Sales Invoice", row.sales_invoice)
+				}</td>
 				<td>${__(row.status)}</td>
 				<td>${escape(row.reason || "")}</td>
 			</tr>`
@@ -156,7 +160,7 @@ function get_table(rows, doc) {
 	const more = doc.held + doc.failed - rows.length;
 	return `<table class="table table-bordered">
 			<thead><tr>
-				<th>${__("Student")}</th><th>${__("Program")}</th><th>${__("Sales Invoice")}</th>
+				<th>${__("Student")}</th><th>${__("Program")}</th><th>${__("Bill")}</th>
 				<th>${__("Status")}</th><th>${__("Reason")}</th>
 			</tr></thead>
 			<tbody>${body}</tbody>

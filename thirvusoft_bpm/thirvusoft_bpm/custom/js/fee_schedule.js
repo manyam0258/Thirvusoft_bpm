@@ -1,17 +1,32 @@
-// BILL-31: invoices for chosen students, for example a child who joined after the bill run.
+// BILL-31: bills for chosen students, for example a child who joined after the bill run.
+// BILL-22: a Full Year schedule makes Sales Orders, every other schedule Sales Invoices.
+
+const makes_orders = (frm) => frm.doc.custom_installment_type === 'Full Year'
 
 frappe.ui.form.on('Fee Schedule', {
+  setup(frm) {
+    // Education names its button after one setting for all schedules, and adds it later than this script runs.
+    const add_custom_button = frm.add_custom_button.bind(frm)
+    frm.add_custom_button = (label, ...args) =>
+      add_custom_button(
+        makes_orders(frm) && label === __('Create Sales Invoice') ? __('Create Sales Order') : label,
+        ...args
+      )
+  },
+
   refresh(frm) {
     if (frm.doc.docstatus !== 1 || frm.doc.status === 'In Process') return
-    if (!frappe.model.can_create('Sales Invoice')) return
-    frm.add_custom_button(__('Invoices for Students'), () => open_student_invoices_dialog(frm))
+    if (!frappe.model.can_create(makes_orders(frm) ? 'Sales Order' : 'Sales Invoice')) return
+    frm.add_custom_button(makes_orders(frm) ? __('Orders for Students') : __('Invoices for Students'), () =>
+      open_student_invoices_dialog(frm)
+    )
   },
 })
 
 function open_student_invoices_dialog(frm) {
   const today = frappe.datetime.get_today()
   const dialog = new frappe.ui.Dialog({
-    title: __('Invoices for Students'),
+    title: makes_orders(frm) ? __('Orders for Students') : __('Invoices for Students'),
     fields: [
       {
         fieldname: 'students',
@@ -27,7 +42,7 @@ function open_student_invoices_dialog(frm) {
       {
         fieldtype: 'HTML',
         options: `<p class="text-muted small">${__(
-          'Children enrolled in {0} for {1} who have no bill for this yet. The invoices are created as drafts.',
+          'Children enrolled in {0} for {1} who have no bill for this yet. The bills are created as drafts.',
           [frappe.utils.escape_html(frm.doc.program), frappe.utils.escape_html(frm.doc.academic_year)]
         )}</p>`,
       },
@@ -48,7 +63,7 @@ function open_student_invoices_dialog(frm) {
         method: 'thirvusoft_bpm.thirvusoft_bpm.custom.py.student_invoices.create_invoices',
         args: { fee_schedule: frm.doc.name, ...values },
         freeze: true,
-        freeze_message: __('Creating invoices'),
+        freeze_message: __('Creating the drafts'),
         callback(r) {
           if (!r.message) return
           dialog.hide()
@@ -61,14 +76,14 @@ function open_student_invoices_dialog(frm) {
   dialog.show()
 }
 
-function show_student_invoices({ created, failed }) {
+function show_student_invoices({ doctype, created, failed }) {
   const who = (row) => frappe.utils.escape_html([row.student, row.student_name].filter(Boolean).join(' '))
   const list = (rows, text) => `<ul>${rows.map((row) => `<li>${who(row)}: ${text(row)}</li>`).join('')}</ul>`
   const parts = []
   if (created.length) {
     parts.push(
       `<p>${__('Drafts created: {0}', [created.length])}</p>`,
-      list(created, (row) => frappe.utils.get_form_link('Sales Invoice', row.invoice, true))
+      list(created, (row) => frappe.utils.get_form_link(doctype, row.invoice, true))
     )
   }
   if (failed.length) {
@@ -78,7 +93,7 @@ function show_student_invoices({ created, failed }) {
     )
   }
   frappe.msgprint({
-    title: __('Invoices for Students'),
+    title: doctype === 'Sales Order' ? __('Orders for Students') : __('Invoices for Students'),
     message: parts.join(''),
     indicator: failed.length ? 'orange' : 'green',
   })

@@ -248,14 +248,15 @@ def fetch_discount(doc):
         return
 
     dis_doc = frappe.get_all("Discount", filters={"customer": doc.customer}, pluck="name")
+    date = doc.get("posting_date") or doc.get("transaction_date")  # a Full Year order has the second one
 
     for item in doc.items:
         comp_dis = frappe.get_all(
             "Component Discount",
             filters={
                 "parent": ["in", dis_doc],
-                "start_date": ["<=", doc.posting_date],
-                "end_date": [">=", doc.posting_date],
+                "start_date": ["<=", date],
+                "end_date": [">=", date],
                 "fee_components": item.item_code
             },
             pluck="discount_percentage",

@@ -33,8 +33,8 @@ frappe.ui.form.on("Bill Run Invoice", {
 					primary_action_label: __("Open PDF"),
 					primary_action: () => {
 						const args = new URLSearchParams({
-							doctype: "Sales Invoice",
-							name: mail.sales_invoice,
+							doctype: mail.doctype,
+							name: mail.bill,
 							format: mail.print_format || "",
 						});
 						window.open(`/api/method/frappe.utils.print_format.download_pdf?${args}`);

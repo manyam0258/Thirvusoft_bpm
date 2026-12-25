@@ -7,6 +7,7 @@
  "field_order": [
   "bill_run",
   "sales_invoice",
+  "sales_order",
   "student",
   "student_name",
   "program",
@@ -43,7 +44,16 @@
    "label": "Sales Invoice",
    "options": "Sales Invoice",
    "read_only": 1,
-   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "in_list_view": 1,
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "read_only": 1,
    "search_index": 1
   },
   {
@@ -156,7 +166,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-25 09:00:00.000000",
+ "modified": "2026-12-25 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Thirvusoft Bpm",
  "name": "Bill Run Invoice",
@@ -182,7 +192,7 @@
    "role": "Accounts User"
   }
  ],
- "search_fields": "student_name,sales_invoice,status",
+ "search_fields": "student_name,sales_invoice,sales_order,status",
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],

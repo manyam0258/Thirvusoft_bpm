@@ -16,10 +16,18 @@ from thirvusoft_bpm.thirvusoft_bpm.bill_runs.checks import (
 	RUN,
 	SENT,
 	evaluate,
+	get_bill,
 	get_open_requests,
 	get_run_problems,
 )
-from thirvusoft_bpm.thirvusoft_bpm.bill_runs.sending import build_request, refresh_run, start, sync_run
+from thirvusoft_bpm.thirvusoft_bpm.bill_runs.sending import (
+	attach_bill,
+	build_request,
+	get_bill_to_send,
+	refresh_run,
+	start,
+	sync_run,
+)
 
 FULL_YEAR = "Full Year"
 CHECKED_FIELDS = (
@@ -53,23 +61,27 @@ def get_idle_run(name):
 
 
 @frappe.whitelist(methods=["POST"])
-def make_runs(invoices):
-	"""One run per company and installment type of the chosen invoices. Returns the names."""
+def make_runs(invoices, doctype="Sales Invoice"):
+	"""One run per company and installment type of the chosen invoices or Full Year orders."""
 	invoices = frappe.parse_json(invoices)
+	if doctype not in ("Sales Invoice", "Sales Order"):
+		frappe.throw(_("A Bill Run sends invoices and Full Year orders only."))
 	if not isinstance(invoices, list) or not invoices:
-		frappe.throw(_("Choose at least one Sales Invoice."))
+		frappe.throw(_("Choose at least one {0}.").format(_(doctype)))
 	frappe.has_permission(RUN, "create", throw=True)
 	for invoice in invoices:
-		frappe.has_permission("Sales Invoice", "read", invoice, throw=True)
+		frappe.has_permission(doctype, "read", invoice, throw=True)
 
 	def key(invoice):
 		return invoice.company, invoice.custom_installment_type or ""
 
 	found = frappe.get_all(
-		"Sales Invoice",
+		doctype,
 		filters={"name": ["in", invoices]},
 		fields=["name", "company", "custom_installment_type"],
 	)
+	if doctype == "Sales Order" and any(order.custom_installment_type != FULL_YEAR for order in found):
+		frappe.throw(_("Choose only orders with the installment type Full Year."))
 	names = []
 	for (company, installment_type), group in groupby(sorted(found, key=key), key=key):
 		run = frappe.get_doc(
@@ -80,7 +92,7 @@ def make_runs(invoices):
 				**get_defaults(company, installment_type),
 			}
 		).insert()
-		add_rows(run, [invoice.name for invoice in group])
+		add_rows(run, [(doctype, invoice.name) for invoice in group])
 		names.append(run.name)
 	return names
 
@@ -106,7 +118,7 @@ def get_defaults(company, installment_type=None):
 
 @frappe.whitelist(methods=["POST"])
 def find_invoices(name):
-	"""Add all student invoices of the period that have no payment request. Returns how many."""
+	"""Add all student bills of the period that have no payment request. Returns how many."""
 	run = get_idle_run(name)
 	if not (run.from_date and run.to_date):
 		frappe.throw(_("Fill in Posted From and Posted Until."))
@@ -124,17 +136,38 @@ def find_invoices(name):
 		order_by="name",
 		limit_page_length=0,
 	)
-	requested = get_open_requests(names) if names else {}
-	return add_rows(run, [invoice for invoice in names if invoice not in requested])
+	found = {"Sales Invoice": names}
+	if run.installment_type == FULL_YEAR:
+		found["Sales Order"] = frappe.get_list(
+			"Sales Order",
+			filters={
+				"docstatus": 1,
+				"status": ["!=", "Closed"],
+				"company": run.company,
+				"custom_installment_type": FULL_YEAR,
+				"custom_paid_on": ["is", "not set"],
+				"transaction_date": ["between", [run.from_date, run.to_date]],
+			},
+			pluck="name",
+			order_by="name",
+			limit_page_length=0,
+		)
+	new = []
+	for doctype, bills in found.items():
+		requested = get_open_requests(bills, doctype) if bills else {}
+		new += [(doctype, bill) for bill in bills if bill not in requested]
+	return add_rows(run, new)
 
 
-def add_rows(run, invoices):
-	"""Add the invoices that are not in the run yet and check them. Returns how many are new."""
-	there = set(frappe.get_all(ROW, filters={"bill_run": run.name}, pluck="sales_invoice"))
-	new = [invoice for invoice in dict.fromkeys(invoices) if invoice not in there]
-	for invoice in new:
+def add_rows(run, bills):
+	"""Add the bills, (doctype, name), that are not in the run yet, and check them. Returns how many."""
+	rows = frappe.get_all(ROW, filters={"bill_run": run.name}, fields=["sales_invoice", "sales_order"])
+	there = {get_bill(row) for row in rows}
+	new = [bill for bill in dict.fromkeys(bills) if bill not in there]
+	for doctype, name in new:
 		row = frappe.new_doc(ROW)
-		row.update({"bill_run": run.name, "sales_invoice": invoice, "company": run.company, "status": READY})
+		row.update({"bill_run": run.name, "company": run.company, "status": READY})
+		row.set(frappe.scrub(doctype), name)
 		row.insert(ignore_permissions=True, ignore_links=True)
 	check_run(run)
 	return len(new)
@@ -148,7 +181,7 @@ def check_run(run, statuses=(READY, HELD)):
 	rows = frappe.get_all(
 		ROW,
 		filters={"bill_run": run.name, "status": ["in", statuses]},
-		fields=["name", "sales_invoice", "payment_request", "send_anyway", *CHECKED_FIELDS],
+		fields=["name", "sales_invoice", "sales_order", "payment_request", "send_anyway", *CHECKED_FIELDS],
 	)
 	result = evaluate(run, rows) if rows else {}
 	for row in rows:
@@ -177,7 +210,16 @@ def get_state(name):
 		"rows": frappe.get_all(
 			ROW,
 			filters=filters,
-			fields=["name", "student", "student_name", "program", "sales_invoice", "status", "reason"],
+			fields=[
+				"name",
+				"student",
+				"student_name",
+				"program",
+				"sales_invoice",
+				"sales_order",
+				"status",
+				"reason",
+			],
 			order_by="status, program, student_name",
 			limit=50,
 		),
@@ -196,7 +238,8 @@ def preview(row):
 		"to": row.email_to,
 		"subject": request.subject,
 		"message": request.get_message(),
-		"sales_invoice": row.sales_invoice,
+		"doctype": get_bill(row)[0],
+		"bill": get_bill(row)[1],
 		"print_format": request.print_format,
 	}
 
@@ -225,14 +268,7 @@ def send_test_mail(name):
 			recipients=[address],
 			subject=_("[Test] {0}").format(request.subject),
 			message=request.get_message(),
-			attachments=[
-				frappe.attach_print(
-					"Sales Invoice",
-					row.sales_invoice,
-					file_name=row.sales_invoice,
-					print_format=request.print_format,
-				)
-			],
+			attachments=[attach_bill(get_bill_to_send(row))],
 		)
 	return address
 

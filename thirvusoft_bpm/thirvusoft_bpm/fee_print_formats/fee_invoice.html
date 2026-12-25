@@ -24,9 +24,15 @@
 				{{ detail("Installment", doc.custom_installment_type) }}
 			</td>
 			<td>
+				{%- if doc.doctype == "Sales Order" %}
+				{{ detail("Order No", doc.name) }}
+				{{ detail("Date", doc.get_formatted("transaction_date")) }}
+				{{ detail("Due Date", doc.get_formatted("delivery_date")) }}
+				{%- else %}
 				{{ detail("Invoice No", doc.name) }}
 				{{ detail("Date", doc.get_formatted("posting_date")) }}
 				{{ detail("Due Date", doc.get_formatted("due_date")) }}
+				{%- endif %}
 			</td>
 		</tr>
 	</table>
@@ -66,7 +72,7 @@
 	</div>
 
 	<table class="fee-totals">
-		{{ total("Invoice Total", "total", True) }}
+		{{ total("Order Total" if doc.doctype == "Sales Order" else "Invoice Total", "total", True) }}
 		{%- if show_cash_discount %}
 		{{ total("Cash Discount @ 5% (Less)", "discount_amount") }}
 		{%- endif %}

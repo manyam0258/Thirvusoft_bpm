@@ -15,6 +15,7 @@ from erpnext.controllers.accounts_controller import (
 	get_advance_payment_entries_for_regional,
 )
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import cint, flt, get_link_to_form
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import FULL_YEAR, TERM_INSTALLMENTS
@@ -26,6 +27,27 @@ def is_installment_bill(doc):
 
 def get_advance_account(company):
 	return frappe.db.get_value("Company", company, "default_advance_received_account")
+
+
+def get_balances(customers, accounts):
+	"""{(customer, account): balance} from the General Ledger, like the previous dues on the bills.
+
+	The Payment Ledger is not used: it lacks the payments of some older invoices (OQ-43).
+	"""
+	accounts = set(accounts) - {None, ""}
+	if not customers or not accounts:
+		return {}
+	entry = frappe.qb.DocType("GL Entry")
+	rows = (
+		frappe.qb.from_(entry)
+		.select(entry.party, entry.account, Sum(entry.debit - entry.credit))
+		.where(entry.is_cancelled == 0)
+		.where(entry.party_type == "Customer")
+		.where(entry.party.isin(list(customers)))
+		.where(entry.account.isin(list(accounts)))
+		.groupby(entry.party, entry.account)
+	).run()
+	return {(customer, account): flt(amount) for customer, account, amount in rows}
 
 
 # ---------------------------------------------------------------- Company settings
@@ -43,6 +65,8 @@ def get_setup_problems(company, installment_type):
 			"outstanding_receivable_account",
 			"book_advance_payments_in_separate_party_account",
 			"default_advance_received_account",
+			"custom_full_year_discount",
+			"default_discount_account",
 		],
 		as_dict=True,
 	)
@@ -51,13 +75,18 @@ def get_setup_problems(company, installment_type):
 		problems.append(_("<b>Enable Previous Amount</b> is off: switch it on."))
 	if not settings.outstanding_receivable_account:
 		problems.append(_("<b>Outstanding Receivable Account</b> is empty: choose the account."))
-	if installment_type == FULL_YEAR:
-		return problems
-
 	if not settings.book_advance_payments_in_separate_party_account:
 		problems.append(_("<b>Book Advance Payments in Separate Party Account</b> is off: switch it on."))
 	if not settings.default_advance_received_account:
 		problems.append(_("<b>Default Advance Received Account</b> is empty: choose the account."))
+	if installment_type == FULL_YEAR and flt(settings.custom_full_year_discount):
+		if not settings.default_discount_account:
+			problems.append(
+				_(
+					"<b>Default Payment Discount Account</b> is empty: choose the account for the Full Year "
+					"discount on the receipts."
+				)
+			)
 	return problems
 
 
@@ -65,7 +94,7 @@ def stop_on_setup_problems(company, installment_type):
 	problems = get_setup_problems(company, installment_type)
 	if problems:
 		frappe.throw(
-			_("No invoices were created. First correct this in Company {0}, then try again:").format(
+			_("Nothing was created. First correct this in Company {0}, then try again:").format(
 				get_link_to_form("Company", company)
 			)
 			+ "<ul>"

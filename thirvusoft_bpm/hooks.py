@@ -45,6 +45,7 @@ doctype_js = {
 doctype_list_js = {
 	"Fees" : "thirvusoft_bpm/custom/js/fees_list.js",
 	"Sales Invoice": ["thirvusoft_bpm/custom/js/set_advance.js", "thirvusoft_bpm/custom/js/sales_invoice_list.js"],
+	"Sales Order": "thirvusoft_bpm/custom/js/sales_order_list.js",
 	"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment_list.js",
 	"Student Group": "thirvusoft_bpm/custom/js/student_group_list.js",
 	}
@@ -148,10 +149,18 @@ doc_events = {
 
 	},
     "Payment Entry": {
-		"on_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.on_submit",
-		"validate":"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.update_letter_head"
-        
-
+		"before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_before_validate",
+		"validate":"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.update_letter_head",
+		"before_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_before_submit",
+		"on_submit": [
+			"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.on_submit",
+			"thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_on_submit",
+		],
+		"on_cancel": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_on_cancel",
+	},
+	"Sales Order": {
+		"before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.before_validate",
+		"validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.validate",
 	},
     "Student": {
 	 	"validate": ["thirvusoft_bpm.thirvusoft_bpm.custom.py.student.validate_wapp_enable" 
@@ -167,6 +176,7 @@ doc_events = {
         # BILL-21: Debit To and Full Year discount from the Fee Schedule, before totals are computed
         # BILL-29: advances of fee bills only from the Company's advance account
         "before_validate": [
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.stop_billing",
             "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.sales_invoice_before_validate",
             "thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances.before_validate",
         ],
@@ -298,8 +308,12 @@ has_permission = {
 scheduler_events = {
     "cron": {
         "0 6 * * *": ["thirvusoft_bpm.thirvusoft_bpm.data_exceptions.digest.morning_run"],
+        "0 5 * * *": ["thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.close_orders"],
         # BILL-28: result of the mails of running Bill Runs
-        "*/5 * * * *": ["thirvusoft_bpm.thirvusoft_bpm.bill_runs.sending.sync"],
+        "*/5 * * * *": [
+            "thirvusoft_bpm.thirvusoft_bpm.bill_runs.sending.sync",
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.prepare_receipts",
+        ],
         # ADM-02: does nothing until it is switched on in Website Admission Settings
         "*/15 * * * *": ["thirvusoft_bpm.thirvusoft_bpm.website_admissions.fetch.run"],
     },

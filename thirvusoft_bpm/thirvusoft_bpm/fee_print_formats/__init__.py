@@ -42,6 +42,20 @@ FORMATS = {
 	},
 }
 
+# BILL-22: the same page for the Full Year order. Made by `create_order_formats`.
+ORDER_FORMATS = {
+	"Full Year Order": {
+		"cash_discount": True,
+		"line_discounts": False,
+		"advance_field": "custom_allocated_amount",
+	},
+	"Full Year Order (Concession)": {
+		"cash_discount": True,
+		"line_discounts": True,
+		"advance_field": "custom_allocated_amount",
+	},
+}
+
 FONT_WEIGHTS = {"Regular": 400, "SemiBold": 600, "Bold": 700}
 
 PRINT_DESIGNER_FIELDS = (
@@ -77,22 +91,32 @@ def replace_design(name):
 			return False
 		keep_old_design(doc)
 
-	doc.update(
-		{
-			"custom_format": 1,
-			"print_format_type": "Jinja",
-			"html": get_html(name),
-			"css": get_css(),
-			"margin_top": 0,
-			"margin_bottom": 0,
-			"margin_left": 0,
-			"margin_right": 0,
-			"print_designer": 0,
-			**dict.fromkeys(PRINT_DESIGNER_FIELDS),
-		}
-	)
+	doc.update({**get_design(name), "print_designer": 0, **dict.fromkeys(PRINT_DESIGNER_FIELDS)})
 	doc.save()
 	return True
+
+
+def get_design(name):
+	return {
+		"custom_format": 1,
+		"print_format_type": "Jinja",
+		"html": get_html(name),
+		"css": get_css(),
+		"margin_top": 0,
+		"margin_bottom": 0,
+		"margin_left": 0,
+		"margin_right": 0,
+	}
+
+
+def create_order_formats():
+	"""An existing format is left alone: staff may have changed it."""
+	for name in ORDER_FORMATS:
+		if not frappe.db.exists("Print Format", name):
+			doc = frappe.new_doc("Print Format")
+			doc.update({"doc_type": "Sales Order", "module": "Thirvusoft Bpm", "standard": "No"})
+			doc.update(get_design(name))
+			doc.insert(set_name=name, ignore_permissions=True)
 
 
 def keep_old_design(doc):
@@ -120,7 +144,7 @@ def fingerprint(design):
 
 
 def get_html(name):
-	settings = FORMATS[name]
+	settings = FORMATS.get(name) or ORDER_FORMATS[name]
 	return (
 		f"{{%- set show_cash_discount = {int(settings['cash_discount'])} -%}}\n"
 		f"{{%- set show_line_discounts = {int(settings['line_discounts'])} -%}}\n"
