@@ -11,6 +11,26 @@ frappe.ui.form.on("Student Applicant", {
 			frm.add_custom_button(__("Admit"), () => start_admit(frm, schools)).addClass("btn-primary");
 		});
 	},
+
+	// CLN-04: Education's button "Enroll" opens a new Student with these details. Its own way cannot work
+	// here, because the ID of a student is the admission number that staff choose in the form.
+	enroll(frm) {
+		const same = [
+			"first_name",
+			"last_name",
+			"student_email_id",
+			"student_mobile_number",
+			"date_of_birth",
+			"gender",
+			"academic_year",
+			"program",
+			"address_line_1",
+			"pincode",
+		];
+		frappe.route_options = { student_applicant: frm.doc.name, grade_joined: frm.doc.program };
+		same.forEach((field) => (frappe.route_options[field] = frm.doc[field]));
+		frappe.new_doc("Student");
+	},
 });
 
 function start_admit(frm, schools) {

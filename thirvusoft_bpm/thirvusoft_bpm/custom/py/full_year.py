@@ -10,14 +10,10 @@ for Installment I, II and III. So the order has no ledger entries and is never b
 - Paid On marks a paid order. ERPNext's Advance Paid cannot: it goes down when an installment uses the money.
 """
 
-import json
-
 import frappe
-from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
-from erpnext.accounts.party import get_party_account
 from frappe import _
 from frappe.utils import (
-	add_days,
+	add_months,
 	cint,
 	flt,
 	fmt_money,
@@ -31,7 +27,7 @@ from thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances import get_balances
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice import fetch_discount, get_guardian_details
 
 FIRST_INSTALLMENT = TERM_INSTALLMENTS[0]
-DAYS_FOR_BOOKING = 7  # a bank transfer of the last day is booked some days later
+MONTHS_FOR_BOOKING = 1  # after the last day of the link (user, 2026-12-25): bank transfers are booked later
 PAID_ONLINE = ("Authorized", "Completed")
 
 
@@ -297,103 +293,6 @@ def receipt_on_cancel(doc, method=None):
 			order.db_set("custom_paid_on", None)
 
 
-def prepare_receipts():
-	"""Every 5 minutes: a draft receipt for each online payment of a Full Year order, for accounts to check
-	and submit. A script on the site does this for invoices; it cannot read orders."""
-	log, request = frappe.qb.DocType("Integration Request"), frappe.qb.DocType("Payment Request")
-	order = frappe.qb.DocType("Sales Order")
-	payments = (
-		frappe.qb.from_(log)
-		.join(request)
-		.on(request.name == log.reference_docname)
-		.join(order)
-		.on(order.name == request.reference_name)
-		.select(log.name, log.data, log.reference_docname)
-		.where(log.status == "Completed")
-		.where(log.custom_payment_created == 0)
-		.where(log.reference_doctype == "Payment Request")
-		.where(request.reference_doctype == "Sales Order")
-		.where(order.custom_installment_type == FULL_YEAR)
-	).run(as_dict=True)
-	for payment in payments:
-		frappe.db.savepoint("full_year_receipt")
-		try:
-			prepare_receipt(payment)
-			frappe.db.set_value("Integration Request", payment.name, "custom_payment_created", 1)
-		except Exception:
-			frappe.db.rollback(save_point="full_year_receipt")
-			report_once(payment.name)
-		frappe.db.commit()
-
-
-def report_once(name):
-	"""The payment is tried again every 5 minutes, but one entry in the Error Log is enough."""
-	known = {"reference_doctype": "Integration Request", "reference_name": name}
-	if not frappe.db.exists("Error Log", known):
-		frappe.log_error(title="Full Year: receipt not prepared", **known)
-
-
-def prepare_receipt(payment):
-	reference_no = json.loads(payment.data or "{}").get("razorpay_payment_id")
-	if not reference_no:
-		frappe.throw(f"No payment id in Integration Request {payment.name}")
-	if frappe.db.exists("Payment Entry", {"reference_no": reference_no, "docstatus": ["<", 2]}):
-		return None
-
-	request = frappe.get_doc("Payment Request", payment.reference_docname)
-	order = frappe.get_doc("Sales Order", request.reference_name)
-	receipt = frappe.new_doc("Payment Entry")
-	receipt.update(
-		{
-			"payment_type": "Receive",
-			"company": request.company,
-			"mode_of_payment": request.mode_of_payment,
-			"party_type": "Customer",
-			"party": order.customer,
-			"party_name": order.customer_name,
-			"paid_from": get_party_account("Customer", order.customer, order.company),
-			"paid_to": request.payment_account,
-			"paid_amount": request.grand_total,
-			"received_amount": request.grand_total,
-			"source_exchange_rate": 1,
-			"target_exchange_rate": 1,
-			"reference_no": reference_no,
-			"reference_date": nowdate(),
-			"cost_center": order.get("cost_center"),
-			"remarks": _("Paid online for {0}, Payment Request {1}").format(order.name, request.name),
-			"custom_remarks": 1,
-			**{dimension: order.get(dimension) for dimension in get_accounting_dimensions()},
-		}
-	)
-	series = get_series_of_last_receipt(request)
-	if series:
-		receipt.naming_series = series
-	open_amount = get_order_total(order) - flt(order.advance_paid)
-	if open_amount > 0:
-		receipt.append(
-			"references",
-			{
-				"reference_doctype": "Sales Order",
-				"reference_name": order.name,
-				"total_amount": get_order_total(order),
-				"outstanding_amount": open_amount,
-				"allocated_amount": min(open_amount, flt(request.grand_total)),
-			},
-		)
-	receipt.insert(ignore_permissions=True)
-	return receipt
-
-
-def get_series_of_last_receipt(request):
-	"""The number series that accounts use for online payments of this company today."""
-	return frappe.db.get_value(
-		"Payment Entry",
-		{"company": request.company, "mode_of_payment": request.mode_of_payment, "docstatus": ["<", 2]},
-		"naming_series",
-		order_by="creation desc",
-	)
-
-
 # ---------------------------------------------------------------- one plan only
 
 
@@ -577,7 +476,7 @@ def close_order(order, request):
 		reason = _("Closed: the family has paid Installment I.")
 	else:
 		last_day = request.expiry_date or order.delivery_date
-		if not last_day or getdate(add_days(last_day, DAYS_FOR_BOOKING)) >= getdate(nowdate()):
+		if not last_day or getdate(add_months(last_day, MONTHS_FOR_BOOKING)) >= getdate(nowdate()):
 			return False
 		reason = _("Closed: not paid until {0}.").format(frappe.format(last_day, {"fieldtype": "Date"}))
 	order.flags.ignore_permissions = True

@@ -54,6 +54,22 @@ def get_exited_students(students, academic_year, program=None):
 	return exited
 
 
+def stop_retained_seat(doc, method=None):
+	"""doc_events: Program Enrollment.validate (CLN-04, before a Client Script, which only the form knew)."""
+	until = frappe.db.get_value(
+		"Transfer Certificate Request",
+		{"admission_no": doc.student, "docstatus": 1, "custom_seat_retain_upto": ["is", "set"]},
+		"custom_seat_retain_upto",
+	)
+	if until:
+		frappe.throw(
+			_("{0} has left and the seat is retained until {1}, so there is no new enrollment.").format(
+				doc.student, frappe.format(until, {"fieldtype": "Date"})
+			),
+			title=_("Seat Retention"),
+		)
+
+
 def on_update_after_submit(doc, method=None):
 	"""doc_events: Program Enrollment.on_update_after_submit (ENR-01)."""
 	if not doc.has_value_changed("custom_disabled"):

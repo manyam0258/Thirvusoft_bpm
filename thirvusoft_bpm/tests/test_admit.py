@@ -138,9 +138,6 @@ class TestAdmit(FrappeTestCase):
 	def test_admit(self):
 		self.make_number(41)
 		applicant = self.make_applicant()
-		customer = frappe.db.get_value("Customer", {"custom_student_applicant": applicant.name})
-		if not customer:  # the Server Script that makes it is switched off on this site
-			admit.ensure_customer(applicant)
 		journal = self.make_journal(applicant.name)
 		result = self.admit(applicant)
 

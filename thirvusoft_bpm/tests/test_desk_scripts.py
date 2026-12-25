@@ -1,0 +1,237 @@
+"""CLN-04: what scripts on the site did before: customer and address of an applicant, the applicant's customer for
+the student, the leaving request, the retained seat, and the patch that switches the scripts off.
+
+Run only on an empty test site, never on a site with production data:
+    bench --site fkslive-unittest run-tests --app thirvusoft_bpm --module thirvusoft_bpm.tests.test_desk_scripts
+"""
+
+import os
+
+import frappe
+from frappe.utils import getdate
+
+from thirvusoft_bpm.patches.v15_1 import desk_scripts_to_code as scripts
+from thirvusoft_bpm.tests.fee_test_case import COMPANY, PROGRAM, FeeTestCase, get_or_create
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment import stop_retained_seat
+
+LEFT = "Transfer Certificate Request"
+
+
+class TestDeskScripts(FeeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		parent = frappe.db.get_value("Customer Group", {"is_group": 1})
+		for group in ("Student Applicant", "Student"):
+			get_or_create("Customer Group", {"customer_group_name": group}, {"parent_customer_group": parent})
+
+	# ------------------------------------------------------------ applicant and student
+
+	def make_applicant(self, **values):
+		return frappe.get_doc(
+			{
+				"doctype": "Student Applicant",
+				"first_name": "Dsk",
+				"last_name": "Child",
+				"program": PROGRAM,
+				"academic_year": frappe.db.get_value("Academic Year", {}),
+				"student_email_id": "dsk.child@example.com",
+				**values,
+			}
+		).insert()
+
+	def make_student_of(self, applicant):
+		return frappe.get_doc(
+			{
+				"doctype": "Student",
+				"first_name": "Dsk",
+				"last_name": "Child",
+				"student_email_id": "dsk.child@example.com",
+				"student_applicant": applicant.name,
+			}
+		).insert()
+
+	def test_applicant_gets_a_customer_and_an_address(self):
+		applicant = self.make_applicant(address_line_1="1 Test Street", city="Test City", pincode="500001")
+		customer = frappe.get_doc("Customer", applicant.name)
+		self.assertEqual(
+			(customer.customer_name, customer.customer_group, customer.custom_student_applicant),
+			("Dsk Child", "Student Applicant", applicant.name),
+		)
+		self.assertEqual(customer.email_id, "dsk.child@example.com")
+		applicant.reload()
+		self.assertEqual(
+			(applicant.custom_customer, applicant.custom_customer_group), (customer.name, "Student Applicant")
+		)
+		link = {"link_doctype": "Customer", "link_name": customer.name, "parenttype": "Address"}
+		(name,) = frappe.get_all("Dynamic Link", link, pluck="parent")
+		address = frappe.get_doc("Address", name)
+		self.assertEqual((address.address_line1, address.city), ("1 Test Street", "Test City"))
+		applicant.save()
+		self.assertEqual(frappe.db.count("Customer", {"custom_student_applicant": applicant.name}), 1)
+
+	def test_applicant_without_a_city_is_saved_without_an_address(self):
+		applicant = self.make_applicant(address_line_1="1 Test Street")
+		link = {"link_doctype": "Customer", "link_name": applicant.name, "parenttype": "Address"}
+		self.assertFalse(frappe.db.exists("Dynamic Link", link))
+
+	def test_student_takes_over_the_customer_of_the_applicant(self):
+		applicant = self.make_applicant()
+		student = self.make_student_of(applicant)
+		self.assertFalse(frappe.db.exists("Customer", applicant.name))
+		self.assertEqual(frappe.db.get_value("Student", student.name, "customer"), student.name)
+		self.assertEqual(
+			frappe.db.get_value("Customer", student.name, ["custom_student_applicant", "customer_group"]),
+			(applicant.name, "Student"),
+		)
+		student.reload().save()
+		self.assertEqual(frappe.db.count("Customer", {"custom_student_applicant": applicant.name}), 1)
+
+	def test_customer_with_the_id_of_the_student_is_used_and_both_stay(self):
+		applicant = self.make_applicant()
+		student = frappe.new_doc("Student")
+		student.update({"name": "DSK - 1", "student_applicant": applicant.name})
+		frappe.get_doc({"doctype": "Customer", "name": "DSK - 1", "customer_name": "Dsk Double"}).insert()
+		student.run_method("before_save")
+		self.assertEqual(student.customer, "DSK - 1")
+		self.assertTrue(frappe.db.exists("Customer", applicant.name))
+
+	def test_student_without_an_applicant_is_left_alone(self):
+		student = frappe.get_doc("Student", self.devi.name)
+		student.customer = "somebody"
+		student.run_method("before_save")
+		self.assertEqual(student.customer, "somebody")
+
+	# ------------------------------------------------------------ the leaving request
+
+	def set_leaving_accounts(self, **values):
+		self.set_company(
+			custom_tcr_accounts=1,
+			custom_seat_retaining_policy=3,
+			**{
+				"custom_fees_account": self.dues,
+				"custom_caution_deposit_account": self.exam_fees,
+				"custom_advance_annual_fees_account": self.full_year_debtors,
+				"custom_excess_fees_paid_account": self.advances,
+				"custom_other_account": None,
+				**values,
+			},
+		)
+
+	def make_request(self, **values):
+		return frappe.get_doc(
+			{
+				"doctype": LEFT,
+				"admission_no": self.devi.name,
+				"institute": COMPANY,
+				"ay_figures": "2027",  # else taken from the enrollment; the years of the site are numbers
+				"course_last_attended": PROGRAM,
+				**values,
+			}
+		).insert()
+
+	def test_dues_and_refunds_come_from_the_ledger(self):
+		self.set_leaving_accounts()
+		self.book(self.dues, debit=700)
+		self.book(self.exam_fees, credit=300)
+		# On the site a student's Customer has the student's ID; with the test students of Education it differs
+		frappe.db.set_value("GL Entry", {"party": self.devi.customer}, "party", self.devi.name)
+		doc = self.make_request(others=50)
+		self.assertEqual((doc.fees, doc.caution_deposit, doc.others), (700, -300, 50))
+		self.assertEqual(doc.net_total, 450)
+
+		doc = frappe.get_doc(LEFT, doc.name)  # as the next request of the browser does
+		doc.fees = 100  # corrected by staff
+		doc.save()
+		self.assertEqual((doc.fees, doc.net_total), (100, -150))
+
+	def test_missing_account_or_school_stops(self):
+		self.set_leaving_accounts(custom_fees_account=None)
+		with self.assertRaisesRegex(frappe.ValidationError, "Account not set in Company"):
+			self.make_request()
+		with self.assertRaisesRegex(frappe.ValidationError, "missing Institute"):
+			self.make_request(institute=None)
+		self.set_company(custom_tcr_accounts=0)
+		self.assertFalse(self.make_request().net_total)
+
+	def test_retained_seat(self):
+		self.set_leaving_accounts()
+		doc = self.make_request(seat_retained=1, expected_date_of_leaving="2026-05-31")
+		self.assertEqual(getdate(doc.custom_seat_retain_upto), getdate("2029-05-31"))
+		doc = frappe.get_doc(LEFT, doc.name)
+		doc.seat_retained = 0
+		doc.save()
+		self.assertIsNone(doc.custom_seat_retain_upto)
+
+	def test_log_is_created_once(self):
+		self.set_leaving_accounts()
+		doc = self.make_request()
+		frappe.get_doc(LEFT, doc.name).save()
+		(name,) = frappe.get_all("TCR Log", {"transfer_certificate_request": doc.name}, pluck="name")
+		log = frappe.get_doc("TCR Log", name)
+		self.assertEqual(log.student, self.devi.name)
+		self.assertEqual([row.activity_type for row in log.tcr_activity], ["TCR Request Created"])
+
+	def test_no_enrollment_while_the_seat_is_retained(self):
+		self.set_leaving_accounts()
+		doc = self.make_request(seat_retained=1, expected_date_of_leaving="2026-05-31")
+		enrollment = frappe.copy_doc(
+			frappe.get_doc("Program Enrollment", {"student": self.devi.name, "docstatus": 1})
+		)
+		stop_retained_seat(enrollment)  # a request that is not submitted does not count
+		doc.db_set("docstatus", 1)
+		frappe.db.set_value("Program Enrollment", {"student": self.devi.name}, "docstatus", 2)
+		with self.assertRaisesRegex(frappe.ValidationError, "seat is retained until"):
+			enrollment.insert()
+
+	# ------------------------------------------------------------ the scripts on the site
+
+	def test_patch_switches_the_scripts_off(self):
+		server = self.make_script(
+			"Server Script",
+			"Payment entry automations",
+			script_type="Scheduler Event",
+			event_frequency="Cron",
+			cron_format="* * * * *",
+			script="pass",
+			disabled=0,
+		)
+		client = self.make_script("Client Script", "student", dt="Student", script="", enabled=1)
+		other = self.make_script("Client Script", "_dsk other", dt="Student", script="", enabled=1)
+		jobs = {"server_script": server}
+		self.assertEqual(frappe.db.get_value("Scheduled Job Type", jobs, "stopped"), 0)
+		scripts.execute()
+		scripts.execute()
+		self.assertTrue(frappe.db.get_value("Server Script", server, "disabled"))
+		self.assertEqual(frappe.db.get_value("Scheduled Job Type", jobs, "stopped"), 1)
+		self.assertFalse(frappe.db.get_value("Client Script", client, "enabled"))
+		self.assertTrue(frappe.db.get_value("Client Script", other, "enabled"))
+
+	def test_job_is_stopped_although_the_script_is_off(self):
+		"""A restored copy: our guard switches the script off with SQL and the job stays."""
+		server = self.make_script(
+			"Server Script",
+			"Payment entry automations",
+			script_type="Scheduler Event",
+			event_frequency="Cron",
+			cron_format="* * * * *",
+			script="pass",
+			disabled=0,
+		)
+		frappe.db.set_value("Server Script", server, "disabled", 1)
+		scripts.execute()
+		self.assertEqual(frappe.db.get_value("Scheduled Job Type", {"server_script": server}, "stopped"), 1)
+
+	def make_script(self, doctype, name, **values):
+		frappe.delete_doc(doctype, name, force=True, ignore_missing=True)
+		doc = frappe.new_doc(doctype)
+		doc.update(values)
+		doc.insert(set_name=name)
+		return doc.name
+
+	def test_a_deploy_brings_no_script_back(self):
+		files = os.listdir(frappe.get_app_path("thirvusoft_bpm", "fixtures"))
+		self.assertFalse({"server_script.json", "client_script.json"} & set(files))
+		self.assertFalse(frappe.get_hooks("fixtures", app_name="thirvusoft_bpm"))
+		active = {"disabled": 0, "name": ["in", scripts.SERVER_SCRIPTS]}
+		self.assertFalse(frappe.db.exists("Server Script", active))

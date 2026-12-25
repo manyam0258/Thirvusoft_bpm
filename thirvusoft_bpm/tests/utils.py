@@ -22,6 +22,14 @@ PRODUCTION_ONLY_FETCH_SOURCES = (
 	("Item", "is_non_gst", "Check", None),
 	# Core has it from v16 on. The code looks the gateway account of a school up with it.
 	("Payment Gateway Account", "company", "Link", "Company"),
+	(
+		"Student",
+		"category",
+		"Select",
+		"\nGENERAL\nOTHER BACKWARD CLASS\nSCHEDULED CASTE\nSCHEDULED TRIBE",
+	),
+	("Student", "pen", "Data", None),
+	("Student", "student_logs", "Table", "Student Logs"),
 	("Student", "virtual_account", "Data", None),
 	("Supplier", "gst_transporter_id", "Data", None),
 )

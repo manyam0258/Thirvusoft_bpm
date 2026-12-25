@@ -6,7 +6,7 @@ The payment link is not made (it commits), the PDF is a dummy, and no mail leave
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, flt, getdate, nowdate
+from frappe.utils import add_days, add_months, flt, getdate, nowdate
 
 from thirvusoft_bpm.tests.fee_test_case import COMPANY, FEE, PROGRAM, FeeTestCase, get_or_create
 from thirvusoft_bpm.thirvusoft_bpm.bill_runs import run as actions
@@ -406,53 +406,6 @@ class TestFullYearOrder(FullYearTestCase):
 		self.make_receipt(order, ASKED).cancel()
 		self.assertFalse(frappe.db.get_value("Sales Order", order.name, "custom_paid_on"))
 
-	# ------------------------------------------------------------ online payments
-
-	def test_receipt_is_prepared_for_an_online_payment(self):
-		self.book(self.dues, debit=250)
-		order = self.make_offer()
-		payment = self.pay_online(self.request(order))
-		full_year.prepare_receipts()
-		full_year.prepare_receipts()
-		(name,) = frappe.get_all("Payment Entry", {"reference_no": "pay_22"}, pluck="name")
-		receipt = frappe.get_doc("Payment Entry", name)
-		self.assertEqual(receipt.docstatus, 0)
-		self.assertEqual((flt(receipt.paid_amount), receipt.paid_to), (3100, self.cash))
-		self.assertEqual(receipt.paid_from, self.advances)
-		self.assertEqual([row.amount for row in receipt.deductions], [DISCOUNT])
-		(link,) = receipt.references
-		self.assertEqual((link.reference_name, flt(link.allocated_amount)), (order.name, ASKED))
-		self.assertEqual(
-			frappe.db.get_value("Integration Request", payment.name, "custom_payment_created"), 1
-		)
-		receipt.submit()
-		self.assertTrue(frappe.db.get_value("Sales Order", order.name, "custom_paid_on"))
-
-	def test_receipts_of_invoices_are_left_to_the_script_of_the_site(self):
-		payment = self.pay_online(self.request(self.make_installment()))
-		full_year.prepare_receipts()
-		self.assertFalse(frappe.db.exists("Payment Entry", {"reference_no": "pay_22"}))
-		self.assertFalse(frappe.db.get_value("Integration Request", payment.name, "custom_payment_created"))
-
-	def test_a_payment_that_cannot_be_prepared_does_not_stop_the_others(self):
-		bad = self.pay_online(self.request(self.make_offer(self.esha)), payment=None)
-		self.pay_online(self.request(self.make_offer()))
-		full_year.prepare_receipts()
-		full_year.prepare_receipts()
-		self.assertTrue(frappe.db.exists("Payment Entry", {"reference_no": "pay_22"}))
-		self.assertFalse(frappe.db.get_value("Integration Request", bad.name, "custom_payment_created"))
-		self.assertEqual(frappe.db.count("Error Log", {"reference_name": bad.name}), 1)
-
-	def test_second_payment_of_a_paid_order_is_not_lost(self):
-		order = self.make_offer()
-		request = self.request(order)
-		self.make_receipt(order, ASKED)
-		self.pay_online(request)
-		full_year.prepare_receipts()
-		receipt = frappe.get_doc("Payment Entry", {"reference_no": "pay_22"})
-		self.assertFalse(receipt.references or receipt.deductions)
-		self.assertEqual(flt(receipt.unallocated_amount), ASKED)
-
 	# ------------------------------------------------------------ Full Year or Installment I, never both
 
 	def test_links_are_open_as_long_as_nothing_is_paid(self):
@@ -495,11 +448,11 @@ class TestFullYearOrder(FullYearTestCase):
 
 	def test_offer_ends_when_the_date_is_over(self):
 		order = self.make_offer()
-		request = self.request(order, expiry_date=add_days(nowdate(), -3))
+		request = self.request(order, expiry_date=add_months(nowdate(), -1))
 		full_year.close_orders()
 		self.assertNotEqual(frappe.db.get_value("Sales Order", order.name, "status"), "Closed")
 
-		request.db_set("expiry_date", add_days(nowdate(), -20))
+		request.db_set("expiry_date", add_days(add_months(nowdate(), -1), -1))
 		full_year.close_orders()
 		self.assertEqual(frappe.db.get_value("Sales Order", order.name, "status"), "Closed")
 		self.assertEqual(frappe.db.get_value("Payment Request", request.name, "docstatus"), 2)
@@ -524,7 +477,7 @@ class TestFullYearOrder(FullYearTestCase):
 	def test_order_with_money_is_never_closed(self):
 		part, waiting, online = (self.make_offer(student) for student in self.students)
 		requests = [
-			self.request(order, expiry_date=add_days(nowdate(), -20)) for order in (part, waiting, online)
+			self.request(order, expiry_date=add_months(nowdate(), -2)) for order in (part, waiting, online)
 		]
 		self.make_receipt(part, 1000)
 		self.make_receipt(waiting, ASKED, submit=False)

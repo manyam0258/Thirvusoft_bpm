@@ -58,16 +58,40 @@ def create_applicant(data, school, settings):
 	registered_on = get_registered_on(data)
 	if registered_on:
 		applicant.application_date = registered_on.date()
-	applicant.insert(ignore_permissions=True)
-
-	ensure_customer(applicant)
+	applicant.insert(ignore_permissions=True)  # makes the Customer too: after_insert
 	add_address(applicant, data.get("address"))
 	return applicant
 
 
+def after_insert(doc, method=None):
+	"""doc_events: Student Applicant.after_insert (CLN-04, before a Server Script). Fees that are paid before
+	the child is a student are booked on this Customer."""
+	ensure_customer(doc)
+	make_address(doc)
+
+
+def make_address(applicant):
+	if not (applicant.address_line_1 and applicant.city):  # an Address needs both
+		return
+	address = frappe.new_doc("Address")
+	address.update(
+		{
+			"address_title": applicant.title,
+			"address_type": "Billing",
+			"address_line1": applicant.address_line_1,
+			"address_line2": applicant.address_line_2,
+			"city": applicant.city,
+			"state": applicant.state,
+			"pincode": applicant.pincode,
+			"country": applicant.country or frappe.db.get_default("country"),
+		}
+	)
+	address.append("links", {"link_doctype": "Customer", "link_name": applicant.custom_customer})
+	address.insert(ignore_permissions=True)
+
+
 def ensure_customer(applicant):
-	"""The Customer with the applicant's ID. The Server Script "customer creation" makes it where it is
-	switched on; this makes the same one where it is not."""
+	"""The Customer with the applicant's ID."""
 	customer = frappe.db.get_value("Customer", {"custom_student_applicant": applicant.name})
 	if not customer:
 		doc = frappe.new_doc("Customer")
@@ -79,6 +103,7 @@ def ensure_customer(applicant):
 				"customer_group": CUSTOMER_GROUP,
 				"territory": get_root_of("Territory"),
 				"gender": applicant.gender,
+				"email_id": applicant.student_email_id,
 				"custom_student_applicant": applicant.name,
 			}
 		)
@@ -90,8 +115,7 @@ def ensure_customer(applicant):
 
 
 def add_address(applicant, address):
-	"""After the insert on purpose: the Server Script would make an Address of it, which needs a city, and the
-	website has the address as one text."""
+	"""The website has the address as one text without a city, so no Address is made of it."""
 	address = " ".join((address or "").split())
 	if not address:
 		return
