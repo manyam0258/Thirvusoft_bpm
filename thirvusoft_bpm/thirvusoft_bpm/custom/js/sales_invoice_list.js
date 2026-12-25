@@ -57,61 +57,10 @@ frappe.listview_settings['Sales Invoice'] = {
                     frappe.throw(__("We can set Advance only for Draft Sales Invoice."));
                 }
 				if (selected_docs[0].company != doc.company){
-					frappe.throw(__("Selected Sales Invoice much be in Same Company."));
+					frappe.throw(__("Select invoices of one company."));
 				}
             }
-			var data = [
-				{
-					"account": selected_docs[0].debit_to
-				}
-			]
-			const dialog = new frappe.ui.Dialog({
-				title: __("Select Multi-Advance Account"),
-				fields: [
-					{
-						fieldname: "advance_account",
-						fieldtype: "Table",
-						label: __("Select Advance Account"),
-						data: data,
-						get_data: () => {
-							return data;
-						},
-						fields: [
-							{
-								fieldtype: "Link",
-								fieldname: "account",
-								options: "Account",
-								in_list_view: 1,
-								label: "Account",
-								get_query: () => {
-									return {
-										filters: {
-											company: selected_docs[0].company,
-											is_group: 0,
-										},
-									};
-								},
-							},
-						],
-					}	
-				],
-				primary_action: () => {
-					const args = dialog.get_values()["advance_account"];
-					frappe.call({
-						method:"thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.update_advance",
-						args:{
-							"list_of_docs": list_of_docs,
-							"accounts": args
-						},
-						callback:function(frm){
-							frappe.show_alert({message:__('Advance Updated Successfully'), indicator:'green'});
-						}
-					})
-					dialog.hide();
-				},
-				primary_action_label: __("Update {0} records", [list_of_docs.length]),
-			});
-			dialog.show();
+			thirvusoft_bpm.set_advance(selected_docs[0].company, list_of_docs, () => list_view.refresh());
         })
     }
 }

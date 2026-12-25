@@ -35,7 +35,7 @@ doctype_js = {
 				"Fees" : "thirvusoft_bpm/custom/js/fees.js",
 				"Company" : "thirvusoft_bpm/custom/js/company.js",
 				"Payment Entry":"thirvusoft_bpm/custom/js/payment_entry.js",
-				"Sales Invoice": "thirvusoft_bpm/custom/js/sales_invoice.js",
+				"Sales Invoice": ["thirvusoft_bpm/custom/js/set_advance.js", "thirvusoft_bpm/custom/js/sales_invoice.js"],
 				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js",
 				"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment.js",
 				"Student Group": "thirvusoft_bpm/custom/js/student_group.js",
@@ -43,7 +43,7 @@ doctype_js = {
 			}
 doctype_list_js = {
 	"Fees" : "thirvusoft_bpm/custom/js/fees_list.js",
-	"Sales Invoice":"thirvusoft_bpm/custom/js/sales_invoice_list.js",
+	"Sales Invoice": ["thirvusoft_bpm/custom/js/set_advance.js", "thirvusoft_bpm/custom/js/sales_invoice_list.js"],
 	"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment_list.js",
 	"Student Group": "thirvusoft_bpm/custom/js/student_group_list.js",
 	}
@@ -121,6 +121,8 @@ override_doctype_class = {
     "Payment Entry": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.CustomPaymentEntry",
     "Payment Request": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request.CustomPaymentRequest",
     "Student": "thirvusoft_bpm.thirvusoft_bpm.custom.py.student.CustomStudent",
+    # BILL-29: checks before the invoices of a schedule are made
+    "Fee Schedule": "thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_schedule.CustomFeeSchedule",
 }
 
 # Document Events
@@ -162,7 +164,11 @@ doc_events = {
     "Sales Invoice": {
         # "after_insert": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.after_insert",
         # BILL-21: Debit To and Full Year discount from the Fee Schedule, before totals are computed
-        "before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.sales_invoice_before_validate",
+        # BILL-29: advances of fee bills only from the Company's advance account
+        "before_validate": [
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.sales_invoice_before_validate",
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances.before_validate",
+        ],
         "validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.validate",
         "on_change": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.update_custom_net_payable"
         

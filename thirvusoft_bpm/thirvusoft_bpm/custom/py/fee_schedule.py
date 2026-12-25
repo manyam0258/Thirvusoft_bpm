@@ -1,35 +1,34 @@
 import frappe
+from education.education.doctype.fee_schedule.fee_schedule import FeeSchedule
 from frappe.model.mapper import get_mapped_doc
-import erpnext
-import frappe
-from frappe import _
-from frappe.model.document import Document
-from frappe.model.mapper import get_mapped_doc
-from frappe.utils import cint, cstr, flt, money_in_words
-from frappe.utils.background_jobs import enqueue
-from frappe.utils.csvutils import getlink
+
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances import stop_on_setup_problems
+
+
+class CustomFeeSchedule(FeeSchedule):
+	@frappe.whitelist()
+	def create_fees(self):
+		"""Checks before anything is created or queued: errors of the job show only in the schedule."""
+		stop_on_setup_problems(self.company, self.get("custom_installment_type"))
+		super().create_fees()
 
 
 @frappe.whitelist()
 def get_fee_structure(source_name, target_doc=None):
-    fee_request = get_mapped_doc(
-        "Fee Structure",
-        source_name,
-        {
-            "Fee Structure": {"doctype": "Fee Schedule"},
-            "Fee Component": {
-                "doctype": "Fee Component",
-                "field_map": {
-                    "fees_category": "fees_category",
-                    "amount": "amount",
-                    "discount": "discount",
-                    "total": "total"
-                }
-            }
-        },
-        ignore_permissions=True,
-    )
-
-    # Debugging log
-
-    return fee_request
+	return get_mapped_doc(
+		"Fee Structure",
+		source_name,
+		{
+			"Fee Structure": {"doctype": "Fee Schedule"},
+			"Fee Component": {
+				"doctype": "Fee Component",
+				"field_map": {
+					"fees_category": "fees_category",
+					"amount": "amount",
+					"discount": "discount",
+					"total": "total",
+				},
+			},
+		},
+		ignore_permissions=True,
+	)
