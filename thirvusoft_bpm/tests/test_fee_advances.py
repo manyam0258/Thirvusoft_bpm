@@ -1,4 +1,4 @@
-"""BILL-29: advances and previous dues on the installment bills.
+"""BILL-29: advances and previous dues on the installment bills. BILL-31: invoices for chosen students.
 
 Ledger of the test family: previous dues or credit on the Outstanding Receivable Account, receipts on the
 advance account of the Company. Everything is rolled back after each test.
@@ -22,7 +22,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, nowdate
 
 from thirvusoft_bpm.tests.utils import ensure_production_only_fields
-from thirvusoft_bpm.thirvusoft_bpm.custom.py import fee_advances
+from thirvusoft_bpm.thirvusoft_bpm.custom.py import fee_advances, student_invoices
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice import update_advance
 
 COMPANY = "_Test Company"
@@ -471,3 +471,131 @@ class TestFeeAdvances(FrappeTestCase):
 		result = self.set_advance(draft, submitted, offer)
 		self.assertEqual(result["with_advance"], 1)
 		self.assertEqual([row["invoice"] for row in result["skipped"]], [submitted.name, offer.name])
+
+	# ------------------------------------------------------------ BILL-31: invoices for chosen students
+
+	def create_for(self, schedule, *students, **dates):
+		dates = {"posting_date": nowdate(), "due_date": add_days(nowdate(), 5), **dates}
+		return student_invoices.create_invoices(
+			schedule.name, frappe.as_json([student.name for student in students]), **dates
+		)
+
+	def test_invoice_for_one_student(self):
+		self.receive(400)
+		self.book(self.dues, debit=250)
+		schedule = self.make_schedule(posting_date=add_days(nowdate(), -20))
+		result = self.create_for(schedule, self.devi)
+		self.assertEqual(result["failed"], [])
+		invoice = frappe.get_doc("Sales Invoice", result["created"][0]["invoice"])
+		self.assertEqual(invoice.docstatus, 0)
+		self.assertEqual(invoice.student, self.devi.name)
+		self.assertEqual(invoice.custom_installment_type, "Installment I")
+		self.assertEqual(str(invoice.posting_date), nowdate())
+		self.assertEqual(str(invoice.due_date), add_days(nowdate(), 5))
+		self.assertBill(invoice, advance=400, previous=250, net=850)
+
+	def test_same_draft_as_in_the_run(self):
+		schedule = self.make_schedule()
+		run = self.make_draft(self.devi, schedule)
+		single = frappe.get_doc(
+			"Sales Invoice", self.create_for(schedule, self.esha)["created"][0]["invoice"]
+		)
+		for field in ("debit_to", "custom_installment_type", "grand_total", "fee_schedule", "cost_center"):
+			self.assertEqual(run.get(field), single.get(field), field)
+		for field in ("item_code", "qty", "rate", "amount", "cost_center", "income_account"):
+			self.assertEqual(run.items[0].get(field), single.items[0].get(field), field)
+
+	def test_no_second_bill_for_the_installment(self):
+		first, again = self.make_schedule(), self.make_schedule()
+		self.create_for(first, self.devi)
+		self.assertNotIn(self.devi.name, self.offered(first))
+		self.assertNotIn(self.devi.name, self.offered(again))
+		for schedule in (first, again):
+			result = self.create_for(schedule, self.devi, self.esha) if schedule == again else None
+			if result:
+				self.assertEqual([row["student"] for row in result["failed"]], [self.devi.name])
+				self.assertEqual([row["student"] for row in result["created"]], [self.esha.name])
+		other = self.make_schedule(installment="Installment II")
+		self.assertIn(self.devi.name, self.offered(other))
+
+	def test_cancelled_bill_can_be_made_again(self):
+		schedule = self.make_schedule()
+		invoice = self.make_draft(self.devi, schedule)
+		invoice.submit()
+		self.assertNotIn(self.devi.name, self.offered(schedule))
+		invoice.cancel()
+		self.assertIn(self.devi.name, self.offered(schedule))
+
+	def offered(self, schedule, txt=None):
+		return [row["value"] for row in student_invoices.get_students(schedule.name, txt)]
+
+	def test_children_of_the_groups_come_first(self):
+		schedule = self.make_schedule()
+		member = {"parent": GROUP, "student": self.devi.name}
+		frappe.db.set_value("Student Group Student", member, "active", 0)
+		rows = student_invoices.get_students(schedule.name)
+		self.assertEqual(rows[-1]["value"], self.devi.name)
+		self.assertIn("not in the student groups", rows[-1]["description"])
+		self.assertNotIn("not in the student groups", rows[0]["description"])
+		self.assertEqual(len(self.create_for(schedule, self.devi)["created"]), 1)
+
+	def test_search_and_child_who_left(self):
+		schedule = self.make_schedule()
+		self.assertEqual(self.offered(schedule, "ESHA"), [self.esha.name])
+		enrollment = {"student": self.farid.name, "program": PROGRAM}
+		frappe.db.set_value("Program Enrollment", enrollment, "custom_disabled", 1)
+		self.assertNotIn(self.farid.name, self.offered(schedule))
+		result = self.create_for(schedule, self.farid)
+		self.assertEqual((len(result["created"]), len(result["failed"])), (0, 1))
+
+	def test_one_failure_keeps_the_others(self):
+		schedule = self.make_schedule()
+		make = student_invoices.get_fees_mapped_doc
+
+		def break_one(**kwargs):
+			invoice = make(**kwargs)
+			if kwargs["student_id"] == self.devi.name:
+				invoice.customer = None
+			return invoice
+
+		with patch.object(student_invoices, "get_fees_mapped_doc", break_one):
+			result = self.create_for(schedule, self.devi, self.esha)
+		self.assertEqual([row["student"] for row in result["failed"]], [self.devi.name])
+		self.assertTrue(result["failed"][0]["reason"])
+		self.assertTrue(frappe.db.exists("Sales Invoice", result["created"][0]["invoice"]))
+
+	def test_whole_schedule_is_stopped_after_single_invoices(self):
+		schedule = self.make_schedule()
+		self.create_for(schedule, self.devi)
+		schedule.reload()
+		with self.assertRaisesRegex(frappe.ValidationError, "from this schedule already"):
+			schedule.create_fees()
+
+	def test_schedule_is_done_when_all_children_have_a_bill(self):
+		schedule = self.make_schedule()
+		inside = [student for student in self.students if student.name in self.group_students]
+		others = self.group_students - {student.name for student in inside}
+		self.assertFalse(others)
+		self.create_for(schedule, *inside[:-1])
+		self.assertEqual(frappe.db.get_value("Fee Schedule", schedule.name, "status"), "Invoice Pending")
+		self.create_for(schedule, inside[-1])
+		self.assertEqual(frappe.db.get_value("Fee Schedule", schedule.name, "status"), "Invoice Created")
+
+	def test_company_settings_count_here_too(self):
+		self.set_company(enable_prevoius_amount=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "Enable Previous Amount"):
+			self.create_for(self.make_schedule(), self.devi)
+
+	def test_dates_and_choice_are_checked(self):
+		schedule = self.make_schedule()
+		with self.assertRaises(frappe.ValidationError):
+			self.create_for(schedule)
+		with self.assertRaises(frappe.ValidationError):
+			self.create_for(schedule, self.devi, due_date=add_days(nowdate(), -1))
+
+	def test_needs_the_right_to_create_invoices(self):
+		schedule = self.make_schedule()
+		frappe.set_user("Guest")
+		for call in (lambda: self.create_for(schedule, self.devi), lambda: self.offered(schedule)):
+			with self.assertRaises(frappe.PermissionError):
+				call()

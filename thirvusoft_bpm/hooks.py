@@ -36,6 +36,7 @@ doctype_js = {
 				"Company" : "thirvusoft_bpm/custom/js/company.js",
 				"Payment Entry":"thirvusoft_bpm/custom/js/payment_entry.js",
 				"Sales Invoice": ["thirvusoft_bpm/custom/js/set_advance.js", "thirvusoft_bpm/custom/js/sales_invoice.js"],
+				"Fee Schedule": "thirvusoft_bpm/custom/js/fee_schedule.js",
 				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js",
 				"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment.js",
 				"Student Group": "thirvusoft_bpm/custom/js/student_group.js",
@@ -121,7 +122,7 @@ override_doctype_class = {
     "Payment Entry": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.CustomPaymentEntry",
     "Payment Request": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request.CustomPaymentRequest",
     "Student": "thirvusoft_bpm.thirvusoft_bpm.custom.py.student.CustomStudent",
-    # BILL-29: checks before the invoices of a schedule are made
+    # BILL-29, BILL-31: checks before the invoices of a schedule are made
     "Fee Schedule": "thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_schedule.CustomFeeSchedule",
 }
 

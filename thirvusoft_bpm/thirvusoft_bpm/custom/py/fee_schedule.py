@@ -3,6 +3,7 @@ from education.education.doctype.fee_schedule.fee_schedule import FeeSchedule
 from frappe.model.mapper import get_mapped_doc
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances import stop_on_setup_problems
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.student_invoices import stop_if_invoices_exist
 
 
 class CustomFeeSchedule(FeeSchedule):
@@ -10,6 +11,7 @@ class CustomFeeSchedule(FeeSchedule):
 	def create_fees(self):
 		"""Checks before anything is created or queued: errors of the job show only in the schedule."""
 		stop_on_setup_problems(self.company, self.get("custom_installment_type"))
+		stop_if_invoices_exist(self)
 		super().create_fees()
 
 
