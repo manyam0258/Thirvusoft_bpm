@@ -1,7 +1,8 @@
 """BILL-29: advances and previous dues on the installment bills.
 
 Rule (user, 2026-12-25): a balance on the Outstanding Receivable Account of the Company, dues or credit, comes
-onto the bill as Previous Outstanding Amount. Advances come only from the Default Advance Received Account.
+onto the bill as Previous Outstanding Amount. Advances come only from the Default Advance Received Account,
+whichever account the Company has there at the moment the bill is saved.
 
 ERPNext's tick box "Allocate Advances Automatically (FIFO)" takes from both accounts, so a credit was deducted
 twice. On Installment I to III staff see and use the same tick box, but the rows are filled here. A Full Year
@@ -42,7 +43,6 @@ def get_setup_problems(company, installment_type):
 			"outstanding_receivable_account",
 			"book_advance_payments_in_separate_party_account",
 			"default_advance_received_account",
-			"custom_excess_fees_paid_account",
 		],
 		as_dict=True,
 	)
@@ -56,16 +56,8 @@ def get_setup_problems(company, installment_type):
 
 	if not settings.book_advance_payments_in_separate_party_account:
 		problems.append(_("<b>Book Advance Payments in Separate Party Account</b> is off: switch it on."))
-	advance, fees = settings.default_advance_received_account, settings.custom_excess_fees_paid_account
-	if not advance:
+	if not settings.default_advance_received_account:
 		problems.append(_("<b>Default Advance Received Account</b> is empty: choose the account."))
-	elif fees and advance != fees:
-		# Accounts change it for a while to book other money, for example examination fees.
-		problems.append(
-			_(
-				"<b>Default Advance Received Account</b> is {0}, but fee advances are on {1}: change it back."
-			).format(frappe.bold(advance), frappe.bold(fees))
-		)
 	return problems
 
 

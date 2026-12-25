@@ -126,7 +126,6 @@ class TestFeeAdvances(FrappeTestCase):
 				"outstanding_receivable_account": self.dues,
 				"book_advance_payments_in_separate_party_account": 1,
 				"default_advance_received_account": self.advances,
-				"custom_excess_fees_paid_account": self.advances,
 				"custom_full_year_discount": 0,
 				**values,
 			},
@@ -321,6 +320,19 @@ class TestFeeAdvances(FrappeTestCase):
 		invoice.save()
 		self.assertBill(invoice, advance=0, previous=-300, net=700)
 
+	def test_the_account_chosen_in_the_company_decides(self):
+		self.receive(400)
+		self.receive(150, account=self.exam_fees)
+		self.set_company(
+			default_advance_received_account=self.exam_fees, custom_excess_fees_paid_account=self.advances
+		)
+		self.assertEqual(fee_advances.get_setup_problems(COMPANY, "Installment I"), [])
+		invoice = self.make_draft()
+		self.assertBill(invoice, advance=150, previous=0, net=850)
+		self.set_company(default_advance_received_account=self.advances)
+		invoice.save()
+		self.assertBill(invoice, advance=400, previous=0, net=600)
+
 	def test_tick_box_off_stays_off(self):
 		self.receive(400)
 		invoice = self.make_draft()
@@ -395,7 +407,6 @@ class TestFeeAdvances(FrappeTestCase):
 			("outstanding_receivable_account", None, "Outstanding Receivable Account"),
 			("book_advance_payments_in_separate_party_account", 0, "Book Advance Payments"),
 			("default_advance_received_account", None, "Default Advance Received Account"),
-			("default_advance_received_account", self.exam_fees, "change it back"),
 		):
 			with self.subTest(setting=setting, value=value):
 				self.set_company(**{setting: value})
