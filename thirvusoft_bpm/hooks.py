@@ -36,6 +36,7 @@ doctype_js = {
 				"Company" : "thirvusoft_bpm/custom/js/company.js",
 				"Payment Entry":"thirvusoft_bpm/custom/js/payment_entry.js",
 				"Sales Invoice": ["thirvusoft_bpm/custom/js/set_advance.js", "thirvusoft_bpm/custom/js/sales_invoice.js"],
+				"Sales Order": "thirvusoft_bpm/custom/js/sales_order.js",
 				"Fee Schedule": "thirvusoft_bpm/custom/js/fee_schedule.js",
 				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js",
 				"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment.js",
