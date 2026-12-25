@@ -22,6 +22,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, nowdate
 
 from thirvusoft_bpm.tests.utils import ensure_production_only_fields
+from thirvusoft_bpm.thirvusoft_bpm.bill_runs import checks
 from thirvusoft_bpm.thirvusoft_bpm.custom.py import fee_advances, student_invoices
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice import update_advance
 
@@ -482,6 +483,77 @@ class TestFeeAdvances(FrappeTestCase):
 		result = self.set_advance(draft, submitted, offer)
 		self.assertEqual(result["with_advance"], 1)
 		self.assertEqual([row["invoice"] for row in result["skipped"]], [submitted.name, offer.name])
+
+	# ------------------------------------------------------------ BILL-32: the amount of the request
+
+	def make_bill(self, installment="Installment I", **values):
+		structure = self.full_year_structure if installment == "Full Year" else self.term_structure
+		schedule = self.make_schedule(structure if installment else self.annual_structure, installment)
+		invoice = self.make_draft(schedule=schedule)
+		invoice.update(values)
+		invoice.submit()
+		return invoice
+
+	def check_amount(self, invoice, send_anyway=0):
+		"""Reason about the amount, or None if the request may go out."""
+		run = frappe._dict(
+			company=COMPANY, installment_type=invoice.custom_installment_type, add_gateway_charge=0, expiry_date=None
+		)
+		row = frappe._dict(
+			name="row", sales_invoice=invoice.name, payment_request=None, send_anyway=send_anyway
+		)
+		reason = checks.evaluate(run, [row])["row"]["reason"] or ""
+		return reason if "on the ledger" in reason else None
+
+	def test_right_amounts_are_not_held(self):
+		self.book(self.dues, debit=300)
+		self.receive(400)
+		first = self.make_bill()
+		self.assertEqual(flt(first.custom_net_payable), 900)
+		self.assertIsNone(self.check_amount(first))
+		self.receive(5000, student=self.esha)
+		self.assertIsNone(self.check_amount(first))
+
+	def test_more_advance_than_the_bill_is_nothing_to_pay(self):
+		self.receive(3000)
+		self.assertIsNone(self.check_amount(self.make_bill()))
+
+	def test_dues_booked_after_the_bill_are_asked_for(self):
+		invoice = self.make_bill()
+		self.book(self.dues, debit=300)
+		reason = self.check_amount(invoice)
+		self.assertIn("1,000", reason)
+		self.assertIn("1,300", reason)
+		self.assertIn("make it again", reason)
+		self.assertIsNone(self.check_amount(invoice, send_anyway=1))
+
+	def test_nothing_to_pay_is_wrong_if_the_family_owes(self):
+		self.receive(1000)
+		invoice = self.make_bill()
+		self.assertEqual(flt(invoice.custom_net_payable), 0)
+		self.book(self.dues, debit=300)
+		self.assertIn("300", self.check_amount(invoice))
+
+	def test_receipt_after_the_bill_is_seen_on_the_advance_account(self):
+		invoice = self.make_bill()
+		self.receive(400)
+		reason = self.check_amount(invoice)
+		self.assertIn("600", reason)
+		self.assertIn("Payment Reconciliation", reason)
+
+	def test_full_year_and_installment_at_the_same_time(self):
+		offer, installment = self.make_bill("Full Year"), self.make_bill()
+		self.make_bill("Full Year")  # offers of other years stay open on the same account
+		self.receive(400)  # not deducted from a Full Year invoice
+		self.assertIsNone(self.check_amount(offer))
+		self.book(self.dues, debit=300)
+		self.assertIn("make it again", self.check_amount(offer))
+		self.assertIsNotNone(self.check_amount(installment))
+
+	def test_bill_without_previous_dues_on_purpose(self):
+		self.set_company(enable_prevoius_amount=0)
+		self.book(self.dues, debit=300)
+		self.assertIsNone(self.check_amount(self.make_bill(installment=None)))
 
 	# ------------------------------------------------------------ BILL-31: invoices for chosen students
 

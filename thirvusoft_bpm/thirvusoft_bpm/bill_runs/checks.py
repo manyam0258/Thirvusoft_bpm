@@ -21,6 +21,8 @@ from frappe.utils import (
 	validate_email_address,
 )
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import FULL_YEAR, TERM_INSTALLMENTS
+
 RUN = "Bill Run"
 ROW = "Bill Run Invoice"
 
@@ -135,28 +137,74 @@ def get_net_payable(invoice, with_previous_dues):
 	return round_based_on_smallest_currency_fraction(amount, invoice.currency, 2)
 
 
-def get_balances(invoices, previous_account=None):
-	"""{invoice name: what the family owes in all, on the account of the invoice and on the one of previous dues}."""
-	if not invoices:
+def get_owed(invoices, company):
+	"""{invoice name: what the family has to pay today}, from the General Ledger like the amounts on the bill.
+
+	The Payment Ledger is not used: it lacks the payments of some older invoices (OQ-43).
+	"""
+	previous = company.outstanding_receivable_account if company.enable_prevoius_amount else None
+	advance = company.default_advance_received_account
+	balances = get_balances(invoices, {previous, advance})
+	installments = get_open_installments([i for i in invoices if i.custom_installment_type == FULL_YEAR], previous)
+	owed = {}
+	for invoice in invoices:
+		if invoice.custom_installment_type == FULL_YEAR:
+			# Its own account keeps the offers of all years open. The installments of the year are part of it.
+			dues = balances.get((invoice.customer, previous), 0) - installments.get(invoice.name, 0)
+			owed[invoice.name] = flt(invoice.outstanding_amount) + dues
+			continue
+		accounts = {invoice.debit_to, previous}
+		owed[invoice.name] = sum(balances.get((invoice.customer, account), 0) for account in accounts)
+		if is_installment(invoice) and advance not in accounts:
+			# Money that came in after the bill was made and is not matched with it yet.
+			owed[invoice.name] += min(balances.get((invoice.customer, advance), 0), 0)
+	return owed
+
+
+def get_balances(invoices, accounts):
+	"""{(customer, account): balance}, on `accounts` and on the accounts of the invoices."""
+	accounts = ({invoice.debit_to for invoice in invoices} | accounts) - {None, ""}
+	if not accounts:
 		return {}
-	accounts = {invoice.debit_to for invoice in invoices} | {previous_account} - {None, ""}
-	entry = frappe.qb.DocType("Payment Ledger Entry")
+	entry = frappe.qb.DocType("GL Entry")
 	rows = (
 		frappe.qb.from_(entry)
-		.select(entry.party, entry.account, Sum(entry.amount))
-		.where(entry.delinked == 0)
+		.select(entry.party, entry.account, Sum(entry.debit - entry.credit))
+		.where(entry.is_cancelled == 0)
 		.where(entry.party_type == "Customer")
 		.where(entry.party.isin(list({invoice.customer for invoice in invoices})))
 		.where(entry.account.isin(list(accounts)))
 		.groupby(entry.party, entry.account)
 	).run()
-	amounts = {(customer, account): flt(amount) for customer, account, amount in rows}
-	return {
-		invoice.name: sum(
-			amounts.get((invoice.customer, account), 0) for account in {invoice.debit_to, previous_account}
-		)
-		for invoice in invoices
-	}
+	return {(customer, account): flt(amount) for customer, account, amount in rows}
+
+
+def get_open_installments(full_year_bills, account):
+	"""{Full Year bill: what is open on `account` from the installments of the same child and year}."""
+	if not full_year_bills or not account:
+		return {}
+	bill, schedule = frappe.qb.DocType("Sales Invoice"), frappe.qb.DocType("Fee Schedule")
+	other, other_schedule = bill.as_("other"), schedule.as_("other_schedule")
+	return dict(
+		(
+			frappe.qb.from_(bill)
+			.join(schedule)
+			.on(schedule.name == bill.fee_schedule)
+			.join(other)
+			.on(other.customer == bill.customer)
+			.join(other_schedule)
+			.on(
+				(other_schedule.name == other.fee_schedule)
+				& (other_schedule.academic_year == schedule.academic_year)
+			)
+			.select(bill.name, Sum(other.outstanding_amount))
+			.where(bill.name.isin([invoice.name for invoice in full_year_bills]))
+			.where(other.docstatus == 1)
+			.where(other.debit_to == account)
+			.where(other.custom_installment_type.isin(TERM_INSTALLMENTS))
+			.groupby(bill.name)
+		).run()
+	)
 
 
 def evaluate(run, rows):
@@ -191,13 +239,15 @@ def evaluate(run, rows):
 	company = frappe.db.get_value(
 		"Company",
 		run.company,
-		["enable_prevoius_amount", "outstanding_receivable_account", "razorpay_charges"],
+		[
+			"enable_prevoius_amount",
+			"outstanding_receivable_account",
+			"default_advance_received_account",
+			"razorpay_charges",
+		],
 		as_dict=True,
 	)
-	balances = get_balances(
-		list(invoices.values()),
-		company.outstanding_receivable_account if company.enable_prevoius_amount else None,
-	)
+	amounts = get_owed(list(invoices.values()), company) if invoices else {}
 	charge = flt(company.razorpay_charges) if cint(run.add_gateway_charge) else 0
 
 	result = {}
@@ -210,11 +260,14 @@ def evaluate(run, rows):
 		usable, wrong = split_addresses(addresses.get(invoice.student) or invoice.student_email)
 		others = [r for r in requests.get(invoice.name, ()) if r.name != row.payment_request]
 
-		# Compared with the amount asked for: a credit can be deducted already, as negative previous dues.
-		owed = max(balances[invoice.name], 0)
-		too_much = net > 0 and net - owed > 1 and not row.send_anyway
+		# A credit is not a demand: nothing to pay is nothing to pay, whatever the family has too much.
+		owed = max(amounts[invoice.name], 0)
+		difference = max(net, 0) - owed
+		if difference < 0 and not company.enable_prevoius_amount and not is_installment(invoice):
+			difference = 0  # such a bill leaves previous dues out on purpose
+		wrong_amount = abs(difference) > 1 and not row.send_anyway
 
-		status, reason = get_verdict(run, invoice, net, usable, wrong, others, owed if too_much else None)
+		status, reason = get_verdict(run, invoice, net, usable, wrong, others, owed if wrong_amount else None)
 		result[row.name] = {
 			"status": status,
 			"reason": reason,
@@ -231,8 +284,12 @@ def evaluate(run, rows):
 	return result
 
 
+def is_installment(invoice):
+	return invoice.custom_installment_type in TERM_INSTALLMENTS
+
+
 def get_verdict(run, invoice, net, usable, wrong, requests, owed):
-	"""(status, reason) of one invoice. `owed` is given if the family owes less than `net`."""
+	"""(status, reason) of one invoice. `owed` is given if the family owes another amount than `net`."""
 	if invoice.docstatus == 2 or invoice.is_return:
 		return LEFT_OUT, _("The invoice is cancelled.") if invoice.docstatus == 2 else _("It is a credit note.")
 	submitted = [request for request in requests if request.docstatus == 1]
@@ -258,10 +315,17 @@ def get_verdict(run, invoice, net, usable, wrong, requests, owed):
 		)
 	if owed is not None:
 		reasons.append(
-			_(
-				"The request would ask for {0}, but the family owes {1} on the ledger. Match their payments in "
-				"Payment Reconciliation, or use Send Anyway."
-			).format(fmt_money(net, currency=invoice.currency), fmt_money(owed, currency=invoice.currency))
+			_("The request would ask for {0}, but the family owes {1} on the ledger.").format(
+				fmt_money(max(net, 0), currency=invoice.currency), fmt_money(owed, currency=invoice.currency)
+			)
+		)
+		reasons.append(
+			_("Match their payments in Payment Reconciliation, or use Send Anyway.")
+			if net > owed
+			else _(
+				"Previous dues or a later booking are missing on the bill. Cancel it and make it again from its "
+				"Fee Schedule, or use Send Anyway: the rest then comes on the next bill."
+			)
 		)
 	valid_until = run.expiry_date or invoice.due_date
 	if net > 0 and valid_until and getdate(valid_until) < getdate(nowdate()):

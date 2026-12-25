@@ -75,6 +75,7 @@ class TestBillRunSending(FrappeTestCase):
 		cls.asha = cls.make_student("Asha", ["asha.a@example.com", "asha.b@example.com"])
 		cls.bala = cls.make_student("Bala", ["bala@example.com"])
 		cls.chitra = cls.make_student("Chitra", [])
+		cls.dinesh = cls.make_student("Dinesh", ["dinesh@example.com"])
 
 	def setUp(self):
 		frappe.db.savepoint("bill28_test")
@@ -269,6 +270,12 @@ class TestBillRunSending(FrappeTestCase):
 		receipt.insert()
 		receipt.submit()
 
+	def pay(self, invoice, amount):
+		"""The same money, matched with the invoice."""
+		self.receive(invoice, amount)
+		left = flt(frappe.db.get_value("Sales Invoice", invoice, "outstanding_amount")) - amount
+		frappe.db.set_value("Sales Invoice", invoice, "outstanding_amount", left)
+
 	def test_request_for_more_than_the_family_owes_is_held(self):
 		invoice, other = self.make_invoice(self.asha), self.make_invoice(self.bala)
 		self.receive(invoice, 400)
@@ -343,7 +350,7 @@ class TestBillRunSending(FrappeTestCase):
 		requested, new, other = (
 			self.make_invoice(self.asha, "Installment II"),
 			self.make_invoice(self.bala, "Installment II"),
-			self.make_invoice(self.bala, "Installment III"),
+			self.make_invoice(self.dinesh, "Installment III"),
 		)
 		self.send(self.make_run(requested))
 		run = frappe.get_doc({"doctype": RUN, "company": COMPANY, "installment_type": "Installment II"})
@@ -395,7 +402,7 @@ class TestBillRunSending(FrappeTestCase):
 					"response": title + " {{ payment_url }}",
 				}
 			).insert()
-		term, year = self.make_invoice(self.asha), self.make_invoice(self.asha, "Full Year")
+		term, year = self.make_invoice(self.asha), self.make_invoice(self.bala, "Full Year")
 		for name in actions.make_runs([term, year]):
 			run = frappe.get_doc(RUN, name)
 			title = "Year" if run.installment_type == "Full Year" else "Term"
@@ -412,7 +419,7 @@ class TestBillRunSending(FrappeTestCase):
 
 	def test_nothing_to_pay(self):
 		invoice = self.make_invoice(self.bala)
-		frappe.db.set_value("Sales Invoice", invoice, "outstanding_amount", 0)
+		self.pay(invoice, 1000)
 		name = self.make_run(invoice)
 		self.assertEqual(flt(self.rows(name)[invoice].amount), 0)
 		self.send(name)
@@ -477,7 +484,7 @@ class TestBillRunSending(FrappeTestCase):
 		row = self.rows(name)[invoice].name
 		draft = sending.build_request(frappe.get_doc(RUN, name), frappe.get_doc(ROW, row)).insert()
 		frappe.db.set_value(ROW, row, "payment_request", draft.name)
-		frappe.db.set_value("Sales Invoice", invoice, "outstanding_amount", 600)
+		self.pay(invoice, 400)
 		self.unfinished = [invoice]
 		self.send(name)
 		self.assertEqual(frappe.db.count("Payment Request", {"reference_name": invoice}), 1)
@@ -488,7 +495,7 @@ class TestBillRunSending(FrappeTestCase):
 		# The parent has this request. When the amount changes, staff decide.
 		self.mail_result(self.rows(name)[invoice], "Error")
 		sending.sync()
-		frappe.db.set_value("Sales Invoice", invoice, "outstanding_amount", 100)
+		self.pay(invoice, 500)
 		self.failure = f"Request {request.name} is for 609.0, but the amount is 101.5 now. Cancel the request, then try again."
 		actions.try_again(name)
 		self.work(name)
@@ -521,7 +528,7 @@ class TestBillRunSending(FrappeTestCase):
 		self.assertEqual((row.status, row.reason, row.email_queue), ("Failed", self.failure, None))
 
 	def test_run_stops_when_nothing_works(self):
-		invoices = [self.make_invoice(self.asha), self.make_invoice(self.bala), self.make_invoice(self.bala)]
+		invoices = [self.make_invoice(student) for student in (self.asha, self.bala, self.dinesh)]
 		self.broken = invoices
 		name = self.make_run(*invoices)
 		with patch.object(sending, "MAX_FAILURES", 2):
@@ -559,6 +566,7 @@ class TestBillRunSending(FrappeTestCase):
 				"voucher_no": "_test",
 			}
 		).db_insert()
+		frappe.db.set_value("Sales Invoice", invoice, "outstanding_amount", 1050)
 		name = self.make_run(invoice)
 		self.send(name)
 		self.assertEqual(self.statuses(name), {invoice: "Queued"})
