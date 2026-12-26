@@ -123,41 +123,48 @@ def find_invoices(name):
 	run = get_idle_run(name)
 	if not (run.from_date and run.to_date):
 		frappe.throw(_("Fill in Posted From and Posted Until."))
-	names = frappe.get_list(
-		"Sales Invoice",
-		filters={
-			"docstatus": 1,
-			"is_return": 0,
-			"company": run.company,
-			"custom_installment_type": run.installment_type or ["in", ["", None]],
-			"student": ["is", "set"],
-			"posting_date": ["between", [run.from_date, run.to_date]],
-		},
-		pluck="name",
-		order_by="name",
-		limit_page_length=0,
-	)
-	found = {"Sales Invoice": names}
-	if run.installment_type == FULL_YEAR:
-		found["Sales Order"] = frappe.get_list(
-			"Sales Order",
-			filters={
-				"docstatus": 1,
-				"status": ["!=", "Closed"],
-				"company": run.company,
-				"custom_installment_type": FULL_YEAR,
-				"custom_paid_on": ["is", "not set"],
-				"transaction_date": ["between", [run.from_date, run.to_date]],
-			},
-			pluck="name",
-			order_by="name",
-			limit_page_length=0,
-		)
+	found = {
+		doctype: frappe.get_list(doctype, filters=filters, pluck="name", order_by="name", limit_page_length=0)
+		for doctype, filters in get_bill_filters(run).items()
+	}
 	new = []
 	for doctype, bills in found.items():
 		requested = get_open_requests(bills, doctype) if bills else {}
 		new += [(doctype, bill) for bill in bills if bill not in requested]
 	return add_rows(run, new)
+
+
+def get_bill_filters(run, docstatus=1):
+	"""{doctype: filters} of the student bills of the run's company, installment type and period."""
+	period = ["between", [run.from_date, run.to_date]]
+	filters = {
+		"Sales Invoice": {
+			"docstatus": docstatus,
+			"is_return": 0,
+			"company": run.company,
+			"custom_installment_type": run.installment_type or ["in", ["", None]],
+			"student": ["is", "set"],
+			"posting_date": period,
+		}
+	}
+	if run.installment_type == FULL_YEAR:
+		filters["Sales Order"] = {
+			"docstatus": docstatus,
+			"status": ["!=", "Closed"],
+			"company": run.company,
+			"custom_installment_type": FULL_YEAR,
+			"custom_paid_on": ["is", "not set"],
+			"transaction_date": period,
+		}
+	return filters
+
+
+def count_drafts(run):
+	"""Bills of the period that nobody has submitted. The list submits many bills in the background and
+	leaves out those with an error without a message: the families would get no bill."""
+	if not (run.from_date and run.to_date):
+		return 0
+	return sum(frappe.db.count(doctype, filters) for doctype, filters in get_bill_filters(run, 0).items())
 
 
 def add_rows(run, bills):
@@ -199,7 +206,7 @@ def check_again(name):
 
 @frappe.whitelist(methods=["POST"])
 def get_state(name):
-	"""For the form: problems of the run and the rows somebody has to look at."""
+	"""For the form: problems of the run, bills that are still drafts and the rows somebody has to look at."""
 	run = get_run(name, "read")
 	if run.status == "Sending":
 		sync_run(name)
@@ -210,6 +217,7 @@ def get_state(name):
 	return {
 		"problems": get_run_problems(run),
 		"ready_amount": sum(ready),
+		"drafts": count_drafts(run),
 		"rows": frappe.get_all(
 			ROW,
 			filters=filters,

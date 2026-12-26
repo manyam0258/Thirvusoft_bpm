@@ -103,10 +103,10 @@ frappe.ui.form.on("Bill Run", {
 		const { doc } = frm;
 		frappe
 			.xcall(`${BILL_RUN}.get_state`, { name: doc.name })
-			.then(({ ready_amount }) => frm.events.confirm_send(frm, ready_amount));
+			.then(({ ready_amount, drafts }) => frm.events.confirm_send(frm, ready_amount, drafts));
 	},
 
-	confirm_send(frm, amount) {
+	confirm_send(frm, amount, drafts) {
 		const { doc } = frm;
 		const lines = [
 			__("{0} bills, {1} in total.", [
@@ -117,6 +117,7 @@ frappe.ui.form.on("Bill Run", {
 				? __("The gateway charge is added.")
 				: __("Without gateway charge."),
 			doc.held ? __("{0} bills are held and stay behind.", [doc.held]) : "",
+			drafts ? __("{0} bills are still drafts and stay behind.", [drafts]) : "",
 			__("The mails go to the parents. This cannot be taken back."),
 		];
 		frappe.confirm(lines.filter(Boolean).join("<br>"), () => frm.events.run(frm, "send"));
@@ -126,10 +127,19 @@ frappe.ui.form.on("Bill Run", {
 		const { name } = frm.doc;
 		frappe
 			.xcall(`${BILL_RUN}.get_state`, { name })
-			.then(({ problems, rows }) => {
+			.then(({ problems, drafts, rows }) => {
 				if (frm.doc.name !== name) return;
 				frm.set_intro("");
 				problems.forEach((text) => frm.set_intro(frappe.utils.escape_html(text), "red"));
+				if (drafts) {
+					frm.set_intro(
+						__(
+							"{0} bills of this kind and period are still drafts, so they are not in this run. Submit them, then use Find Invoices again.",
+							[drafts]
+						),
+						"orange"
+					);
+				}
 				frm.get_field("open_points").$wrapper.html(get_table(rows, frm.doc));
 			});
 	},

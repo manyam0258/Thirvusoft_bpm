@@ -49,7 +49,9 @@ class TestBillRunSending(FrappeTestCase):
 					{"doctype": "Print Format", "name": name, "doc_type": "Sales Invoice", "html": "x"}
 				).insert()
 		if not frappe.db.exists("Mode of Payment", "Gateway"):
-			frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": "Gateway", "type": "Bank"}).insert()
+			frappe.get_doc(
+				{"doctype": "Mode of Payment", "mode_of_payment": "Gateway", "type": "Bank"}
+			).insert()
 		if not frappe.db.exists("Payment Gateway", "_BILL28"):
 			frappe.get_doc({"doctype": "Payment Gateway", "gateway": "_BILL28"}).insert()
 		bank = frappe.db.get_value(
@@ -83,7 +85,11 @@ class TestBillRunSending(FrappeTestCase):
 		self.failure = "printer is broken"  # the only one the tests cause
 		self.rollback = frappe.db.rollback
 		for target, name, value in (
-			(CustomPaymentRequest, "get_payment_url", lambda request: f"https://pay.example.com/{request.name}"),
+			(
+				CustomPaymentRequest,
+				"get_payment_url",
+				lambda request: f"https://pay.example.com/{request.name}",
+			),
 			(CustomPaymentRequest, "payment_gateway_validation", lambda request: True),
 			(frappe, "attach_print", self.make_pdf),
 			(frappe.db, "commit", lambda: None),
@@ -123,7 +129,7 @@ class TestBillRunSending(FrappeTestCase):
 	def set_address(self, student, address):
 		frappe.db.set_value("Guardian", student.guardians[0].guardian, "email_address", address)
 
-	def make_invoice(self, student, installment_type="Installment I", rate=1000, **values):
+	def make_invoice(self, student, installment_type="Installment I", rate=1000, submit=True, **values):
 		invoice = frappe.get_doc(
 			{
 				"doctype": "Sales Invoice",
@@ -136,7 +142,8 @@ class TestBillRunSending(FrappeTestCase):
 				**values,
 			}
 		).insert()
-		invoice.submit()
+		if submit:
+			invoice.submit()
 		return invoice.name
 
 	def make_pdf(self, doctype, name, **kwargs):
@@ -170,7 +177,9 @@ class TestBillRunSending(FrappeTestCase):
 		with patch.object(sending, "send_row", with_savepoint):
 			sending.send_ready(name)
 		unexpected = [
-			row.reason for row in self.rows(name).values() if row.status == "Failed" and row.reason != self.failure
+			row.reason
+			for row in self.rows(name).values()
+			if row.status == "Failed" and row.reason != self.failure
 		]
 		self.assertFalse(unexpected)
 
@@ -320,7 +329,9 @@ class TestBillRunSending(FrappeTestCase):
 		name = self.make_run(invoice)
 		row = self.rows(name)[invoice]
 		self.assertEqual((row.status, row.reason), ("Ready", None))
-		self.assertEqual(flt(row.amount), 1500 if not frappe.db.get_value(RUN, name, "add_gateway_charge") else 1522.5)
+		self.assertEqual(
+			flt(row.amount), 1500 if not frappe.db.get_value(RUN, name, "add_gateway_charge") else 1522.5
+		)
 
 	def test_cancelled_invoice_and_credit_note_are_left_out(self):
 		cancelled = self.make_invoice(self.asha)
@@ -361,6 +372,24 @@ class TestBillRunSending(FrappeTestCase):
 		self.assertEqual(self.statuses(run.name), {new: "Ready"})
 		self.assertEqual(actions.find_invoices(run.name), 0)
 		self.assertNotIn(other, self.rows(run.name))
+
+	def test_drafts_that_are_left_are_counted(self):
+		self.make_invoice(self.asha, "Installment II")
+		run = frappe.get_doc(
+			{"doctype": RUN, "company": COMPANY, "installment_type": "Installment II"}
+		).insert()
+		drafts = [self.make_invoice(self.bala, "Installment II", submit=False)]
+		drafts.append(self.make_invoice(self.dinesh, "Installment II", submit=False))
+		self.make_invoice(self.dinesh, "Installment III", submit=False)
+		self.assertEqual(actions.get_state(run.name)["drafts"], 0)  # a run of chosen bills has no period
+		run.update({"from_date": nowdate(), "to_date": nowdate()})
+		run.save()
+		self.assertEqual(actions.find_invoices(run.name), 1)
+		self.assertEqual(actions.get_state(run.name)["drafts"], 2)
+
+		frappe.get_doc("Sales Invoice", drafts[0]).submit()
+		self.assertEqual(actions.find_invoices(run.name), 1)
+		self.assertEqual(actions.get_state(run.name)["drafts"], 1)
 
 	# ------------------------------------------------------------ request and mail
 
@@ -623,7 +652,9 @@ class TestBillRunSending(FrappeTestCase):
 		self.send(name)
 		rows = self.rows(name)
 		self.mail_result(rows[bala], "Sent", ["bala@example.com", OFFICE])
-		self.mail_result(rows[asha], "Error", ["asha.b@example.com"], "Traceback\nRefused: 550 unknown user\n")
+		self.mail_result(
+			rows[asha], "Error", ["asha.b@example.com"], "Traceback\nRefused: 550 unknown user\n"
+		)
 		sending.sync()
 
 		after = self.rows(name)
@@ -634,7 +665,9 @@ class TestBillRunSending(FrappeTestCase):
 		self.assertIn("550 unknown user", after[asha].reason)
 		self.assertNotIn("asha.b@example.com", after[asha].reason)
 		self.assertEqual(frappe.db.get_value(RUN, name, "status"), "Needs Attention")
-		self.assertTrue(frappe.db.exists("Notification Log", {"document_name": name, "for_user": "Administrator"}))
+		self.assertTrue(
+			frappe.db.exists("Notification Log", {"document_name": name, "for_user": "Administrator"})
+		)
 
 		# The office corrects the address: only the parent who has nothing yet gets the mail.
 		self.set_address(self.asha, "asha.new@example.com")
@@ -698,9 +731,7 @@ class TestBillRunSending(FrappeTestCase):
 		actions.put_back(held)
 		self.assertEqual(self.statuses(name)[chitra], "Held")
 		# What was sent cannot be left out.
-		self.assertRaises(
-			frappe.ValidationError, actions.leave_out, [self.rows(name)[asha].name], "Mistake"
-		)
+		self.assertRaises(frappe.ValidationError, actions.leave_out, [self.rows(name)[asha].name], "Mistake")
 
 	# ------------------------------------------------------------ rights and proof
 
