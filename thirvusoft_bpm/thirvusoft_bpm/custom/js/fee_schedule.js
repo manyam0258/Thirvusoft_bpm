@@ -40,7 +40,15 @@ function show_totals(frm) {
 function add_create_button(frm) {
   if (!['Invoice Pending', 'Order Pending', 'Failed', 'In Process'].includes(frm.doc.status)) return
   const label = makes_orders(frm) ? __('Create Sales Order') : __('Create Sales Invoice')
-  if (frm.doc.status === 'In Process') {
+  if (frm.doc.status === 'Failed') {
+    frm.set_intro(
+      __('Some children have no bill. The reason is in {0} at the end of this page. Correct it and click {1} again: only the missing ones are created.', [
+        __('Error Log').bold(),
+        label.bold(),
+      ]),
+      'red'
+    )
+  } else if (frm.doc.status === 'In Process') {
     // Nothing is working on it any more.
     frm.set_intro(
       __('The work stopped before every child had a bill. Click {0} again: only the missing ones are created.', [
