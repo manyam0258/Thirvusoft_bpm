@@ -32,6 +32,7 @@ from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import (
 	build_payment_request,
 	get_fee_print_format,
 )
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.transactions import own_transaction, try_again
 
 MAX_FAILURES = 10  # in a row: then something is wrong for everybody, for example no PDF can be made
 MAX_SECONDS = 20 * 60  # then `sync` starts the next job, so other long jobs get their turn
@@ -77,18 +78,32 @@ def send_ready(name):
 			frappe.db.set_value(RUN, name, "sending", 0, update_modified=False)
 		frappe.db.commit()
 		if done % 10 == 0:
+			save_counts(name)
+	save_counts(name)
+
+
+def save_counts(name):
+	"""The form and `sync` write them too, maybe at the same moment."""
+
+	def save():
+		with own_transaction():
 			refresh_run(name)
-			frappe.db.commit()
-	refresh_run(name)
+
+	try_again(save)
 
 
 def send_row(run, name):
-	"""False if it failed."""
+	"""False if it failed. After a conflict with other work, for example the run of another school that takes
+	the next number of a request at the same moment, it is done again."""
+
+	def send():
+		with own_transaction():
+			send_invoice(run, name)
+
 	try:
-		send_invoice(run, name)
+		try_again(send)
 		return True
 	except Exception as error:
-		frappe.db.rollback()
 		frappe.clear_messages()
 		frappe.log_error(title=f"Bill Run {run.name}", reference_doctype=ROW, reference_name=name)
 		reason = strip_html(str(error)).strip() or type(error).__name__

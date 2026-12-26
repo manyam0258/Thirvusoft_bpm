@@ -14,6 +14,7 @@ from thirvusoft_bpm.tests.utils import ensure_production_only_fields
 from thirvusoft_bpm.thirvusoft_bpm.bill_runs import run as actions
 from thirvusoft_bpm.thirvusoft_bpm.bill_runs import sending
 from thirvusoft_bpm.thirvusoft_bpm.bill_runs.checks import ROW, RUN, split_addresses
+from thirvusoft_bpm.thirvusoft_bpm.custom.py import transactions
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import CustomPaymentRequest
 
 COMPANY = "_Test Company"
@@ -477,6 +478,22 @@ class TestBillRunSending(FrappeTestCase):
 		self.send(name)
 		self.assertEqual(self.statuses(name), {invoice: "Queued"})
 		self.assertEqual(frappe.db.count("Payment Request", {"reference_name": invoice}), 1)
+
+	def test_conflict_with_the_run_of_another_school_is_no_failure(self):
+		invoices = [self.make_invoice(self.asha), self.make_invoice(self.bala)]
+		name = self.make_run(*invoices)
+		queue_mail, conflicts = sending.queue_mail, [frappe.QueryDeadlockError("1020")] * 2
+
+		def queue(*args):
+			if conflicts:
+				raise conflicts.pop()
+			return queue_mail(*args)
+
+		with patch.object(transactions.time, "sleep"), patch.object(sending, "queue_mail", queue):
+			self.send(name)
+		self.assertEqual(self.statuses(name), dict.fromkeys(invoices, "Queued"))
+		for invoice in invoices:
+			self.assertEqual(frappe.db.count("Payment Request", {"reference_name": invoice}), 1)
 
 	def test_unfinished_request_is_replaced_and_a_submitted_one_kept(self):
 		invoice = self.make_invoice(self.asha)
