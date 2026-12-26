@@ -527,6 +527,7 @@ def make_payment_request_for(**args):
     if args.dt == "Sales Order":
         order = frappe.get_doc(args.dt, args.dn)
         if full_year.is_full_year_order(order):
+            full_year.stop_after_installment(order)
             full_year.update_amounts(order)
     pr = build_payment_request(args)
     if args.get("mute_email") or args.get("order_type") == "Shopping Cart":
@@ -542,6 +543,20 @@ def make_payment_request_for(**args):
         frappe.local.response["location"] = pr.get_payment_url()
 
     return pr if args.get("return_doc") else pr.as_dict()
+
+
+def get_fee_print_format(bill):
+    """Name of the format that fits the bill: Full Year or installment, with or without a concession. None for
+    other bills. The Bill Run and a single request use the same one."""
+    if full_year.is_full_year_order(bill):
+        return full_year.get_print_format(bill)
+    installment_type = (bill.get("custom_installment_type") or "").strip()
+    if bill.doctype != "Sales Invoice" or not installment_type:
+        return None
+    concession = frappe.db.exists("Discount", {"customer": bill.customer})
+    if installment_type == full_year.FULL_YEAR:
+        return "DISC-FEE-PD-FY" if concession else "FY-FEE-PD"
+    return "TM-FEE-DISC-PD" if concession else "TermFee"
 
 
 def build_payment_request(args):
@@ -638,7 +653,9 @@ def build_payment_request(args):
 
     for dim in get_accounting_dimensions():
         pr.update({dim: ref_doc.get(dim)})
-    if for_order:
-        pr.print_format = full_year.get_print_format(ref_doc)
+    print_format = get_fee_print_format(ref_doc)
+    # ERPNext v16 refuses a format that the site does not have. The Bill Run sets it itself and stops there.
+    if print_format and frappe.db.get_value("Print Format", print_format, "doc_type") == args.dt:
+        pr.print_format = print_format
 
     return pr

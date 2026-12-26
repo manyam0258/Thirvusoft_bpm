@@ -28,6 +28,7 @@ from thirvusoft_bpm.thirvusoft_bpm.bill_runs.sending import (
 	start,
 	sync_run,
 )
+from thirvusoft_bpm.thirvusoft_bpm.custom.py import full_year
 
 FULL_YEAR = "Full Year"
 CHECKED_FIELDS = (
@@ -203,7 +204,9 @@ def get_state(name):
 	if run.status == "Sending":
 		sync_run(name)
 	filters = {"bill_run": name, "status": ["in", [HELD, FAILED]]}
-	ready = frappe.get_all(ROW, filters={"bill_run": name, "status": READY, "amount": [">", 0]}, pluck="amount")
+	ready = frappe.get_all(
+		ROW, filters={"bill_run": name, "status": READY, "amount": [">", 0]}, pluck="amount"
+	)
 	return {
 		"problems": get_run_problems(run),
 		"ready_amount": sum(ready),
@@ -332,8 +335,17 @@ def leave_out(rows, reason):
 
 @frappe.whitelist(methods=["POST"])
 def send_anyway(rows):
-	"""Send the amount of the invoice although the family has money that is not matched yet."""
-	change_rows(rows, (HELD,), {"send_anyway": 1})
+	"""Send the amount of the invoice although the family has money that is not matched yet, or the Full Year
+	although Installment I is paid."""
+	filters = {"name": ["in", frappe.parse_json(rows)], "status": HELD, "sales_order": ["is", "set"]}
+	orders = {
+		row.sales_order: row.bill_run for row in frappe.get_all(ROW, filters, ["sales_order", "bill_run"])
+	}
+	change_rows(rows, (HELD,), {"send_anyway": 1})  # checks the permission and the run
+	for order, run in orders.items():
+		full_year.allow_after_installment(
+			[order], _("Full Year allowed after Installment I: Send Anyway in {0}.").format(run)
+		)
 
 
 @frappe.whitelist(methods=["POST"])

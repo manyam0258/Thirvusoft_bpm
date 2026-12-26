@@ -28,7 +28,10 @@ from thirvusoft_bpm.thirvusoft_bpm.bill_runs.checks import (
 	get_net_payable,
 )
 from thirvusoft_bpm.thirvusoft_bpm.custom.py import full_year
-from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import build_payment_request
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import (
+	build_payment_request,
+	get_fee_print_format,
+)
 
 MAX_FAILURES = 10  # in a row: then something is wrong for everybody, for example no PDF can be made
 MAX_SECONDS = 20 * 60  # then `sync` starts the next job, so other long jobs get their turn
@@ -138,7 +141,7 @@ def make_pdf(row):
 
 def attach_bill(bill):
 	return frappe.attach_print(
-		bill.doctype, bill.name, file_name=bill.name, print_format=get_print_format(bill), doc=bill
+		bill.doctype, bill.name, file_name=bill.name, print_format=get_fee_print_format(bill), doc=bill
 	)
 
 
@@ -201,7 +204,7 @@ def build_request(run, row):
 			"email_to": row.email_to,
 			"expiry_date": run.expiry_date or valid_until,
 			"mode_of_payment": "Gateway",
-			"print_format": get_print_format(invoice),
+			"print_format": get_fee_print_format(invoice),
 			"message": message,
 		}
 	)
@@ -224,18 +227,6 @@ def get_texts(run, amount):
 		return template.subject, template.response_html if template.use_html else template.response
 	account = get_gateway_account(run.company)
 	return None, account.message if amount > 0 else account.non_payment_message
-
-
-def get_print_format(invoice):
-	if invoice.doctype == "Sales Order":
-		return full_year.get_print_format(invoice)
-	installment_type = (invoice.custom_installment_type or "").strip()
-	if not installment_type:
-		return None
-	discount = frappe.db.exists("Discount", {"customer": invoice.customer})
-	if installment_type == "Full Year":
-		return "DISC-FEE-PD-FY" if discount else "FY-FEE-PD"
-	return "TM-FEE-DISC-PD" if discount else "TermFee"
 
 
 # ------------------------------------------------------------------ the mail

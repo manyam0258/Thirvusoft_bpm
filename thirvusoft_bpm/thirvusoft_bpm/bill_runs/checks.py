@@ -255,13 +255,15 @@ def load_orders(names, company):
 			"grand_total",
 			"custom_installment_type",
 			"custom_paid_on",
+			"custom_allow_after_installment",
 		],
 	)
 	amounts = full_year.get_amounts(orders, company)
 	for order in orders:
 		order.is_order = True
 		order.net = order.owed = amounts[order.name].net
-		order.installment_paid = amounts[order.name].installment_paid
+		exception = full_year.is_allowed_after_installment(order)
+		order.installment_paid = amounts[order.name].installment_paid and not exception
 	return {order.name: order for order in orders}
 
 
@@ -381,7 +383,12 @@ def get_verdict(run, bill, usable, wrong, requests, send_anyway):
 def get_reasons_to_look(bill):
 	"""What staff can overrule with Send Anyway."""
 	if bill.get("installment_paid"):
-		return [_("Installment I is paid, so the Full Year is not offered any more: leave it out.")]
+		return [
+			_(
+				"Installment I is paid, so the Full Year is not offered any more: leave it out, or use Send "
+				"Anyway to make an exception."
+			)
+		]
 	asked = max(bill.net, 0)
 	if abs(asked - max(bill.owed, 0)) <= 1:
 		return []

@@ -636,8 +636,13 @@ class TestFullYearBillRun(FullYearTestCase):
 		self.assertIn("Installment I is paid", rows[chosen.name].reason)
 		self.assertEqual((rows[draft.name].status), "Held")
 		self.assertIn("draft", rows[draft.name].reason)
+		self.assertFalse(frappe.db.get_value("Sales Order", chosen.name, "custom_allow_after_installment"))
 		actions.send_anyway([rows[chosen.name].name])
 		self.assertEqual(self.rows(name)[chosen.name].status, "Ready")
+		# The exception counts for the receipt and the closing too, and the order says where it comes from.
+		self.assertTrue(frappe.db.get_value("Sales Order", chosen.name, "custom_allow_after_installment"))
+		comments = {"reference_name": chosen.name, "comment_type": "Info"}
+		self.assertIn(name, frappe.get_all("Comment", comments, pluck="content")[0])
 
 	def set_address_of_all(self):
 		for student in (self.esha, self.farid):

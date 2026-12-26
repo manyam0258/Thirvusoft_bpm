@@ -8,6 +8,10 @@ for Installment I, II and III. So the order has no ledger entries and is never b
 - Receipt: linked to the order, booked on the advance account. The discount of the order goes on the receipt
   that completes the full amount, never on a part.
 - Paid On marks a paid order. ERPNext's Advance Paid cannot: it goes down when an installment uses the money.
+- Accounts often take the order out of the receipt and match the money with Installment I, II and III. So the
+  payment is recognised from the ledger, with or without the order in the receipt.
+- After Installment I is paid the Full Year is not offered any more. Staff can make an exception in the order
+  ("Full Year After Installment I"), or with Send Anyway in the Bill Run.
 """
 
 import frappe
@@ -33,6 +37,11 @@ PAID_ONLINE = ("Authorized", "Completed")
 
 def is_full_year_order(doc):
 	return doc.doctype == "Sales Order" and doc.get("custom_installment_type") == FULL_YEAR
+
+
+def is_allowed_after_installment(order):
+	"""The exception that staff can make for one family (user, 2026-12-26)."""
+	return bool(cint(order.get("custom_allow_after_installment")))
 
 
 def get_order_total(order):
@@ -232,14 +241,63 @@ def get_orders_of_receipt(doc):
 	return [order for order in orders if is_full_year_order(order)]
 
 
+def get_other_orders(doc, filters):
+	"""Full Year orders of the family that are not in the table of the receipt."""
+	if doc.payment_type != "Receive" or doc.party_type != "Customer" or not doc.party:
+		return []
+	linked = {row.reference_name for row in doc.references if row.reference_doctype == "Sales Order"}
+	names = frappe.get_all(
+		"Sales Order",
+		filters={
+			"customer": doc.party,
+			"company": doc.company,
+			"docstatus": 1,
+			"custom_installment_type": FULL_YEAR,
+			**filters,
+		},
+		pluck="name",
+		order_by="creation",
+	)
+	return [frappe.get_doc("Sales Order", name) for name in names if name not in linked]
+
+
+def get_open_offers(doc):
+	return get_other_orders(doc, {"custom_paid_on": ["is", "not set"], "status": ["!=", "Closed"]})
+
+
+def is_offered(order):
+	"""Not any more when the family has paid Installment I, except when staff allow it."""
+	return is_allowed_after_installment(order) or not is_installment_chosen(get_same_family(order))
+
+
+def stop_after_installment(order):
+	if not is_offered(order):
+		frappe.throw(
+			_(
+				"Installment I is paid, so the Full Year is not offered to {0} any more. To make an exception, "
+				"tick {1} in {2}."
+			).format(
+				order.get("student_name") or order.customer,
+				frappe.bold(_("Full Year After Installment I")),
+				order.name,
+			),
+			title=_("Full Year"),
+		)
+
+
 def receipt_before_validate(doc, method=None):
 	"""doc_events: Payment Entry.before_validate. Fills in the discount once, when the receipt is new, so that
 	accounts can still take it out."""
 	if not doc.is_new() or doc.get("deductions"):
 		return
-	for order in get_orders_of_receipt(doc):
+	linked = [(order, True) for order in get_orders_of_receipt(doc)]
+	for order, in_receipt in linked + [(order, False) for order in get_open_offers(doc)]:
 		discount = flt(order.discount_amount)
-		if not discount or order.custom_paid_on or get_missing(order) - flt(doc.paid_amount) > 1:
+		if not discount or order.custom_paid_on or not is_offered(order):
+			continue
+		missing = get_missing(order) - flt(doc.paid_amount)
+		# Without the order in the receipt, only the exact amount tells that it is for the Full Year.
+		if missing > 1 or (not in_receipt and (missing < -1 or doc.get("deductions"))):
 			continue
 		account = frappe.db.get_value("Company", doc.company, "default_discount_account")
 		if not account:
@@ -259,6 +317,10 @@ def receipt_before_validate(doc, method=None):
 				"amount": discount,
 			},
 		)
+		if not in_receipt:
+			frappe.msgprint(
+				_("This is the full amount of {0}: the Full Year discount is filled in.").format(order.name)
+			)
 
 
 def receipt_before_submit(doc, method=None):
@@ -266,8 +328,11 @@ def receipt_before_submit(doc, method=None):
 	if not get_given_discount(doc):
 		return
 	for order in get_orders_of_receipt(doc):
+		if order.custom_paid_on:
+			continue
+		stop_after_installment(order)
 		missing = get_missing(order) - flt(doc.paid_amount)
-		if not order.custom_paid_on and missing > 1:
+		if missing > 1:
 			frappe.throw(
 				_(
 					"The Full Year discount is given only for the full amount. {0} is missing on {1}. "
@@ -279,16 +344,19 @@ def receipt_before_submit(doc, method=None):
 
 def receipt_on_submit(doc, method=None):
 	"""doc_events: Payment Entry.on_submit."""
-	for order in get_orders_of_receipt(doc):
+	for order in get_orders_of_receipt(doc) + get_open_offers(doc):
+		if order.custom_paid_on or not is_offered(order):
+			continue
 		# The discount is on the ledger too by now, but it is not money of the family.
-		if not order.custom_paid_on and get_missing(order) + get_given_discount(doc) <= 1:
+		if get_missing(order) + get_given_discount(doc) <= 1:
 			order.db_set("custom_paid_on", doc.posting_date)
 			cancel_requests("Sales Invoice", get_first_installments(order))
 
 
 def receipt_on_cancel(doc, method=None):
 	"""doc_events: Payment Entry.on_cancel."""
-	for order in get_orders_of_receipt(doc):
+	paid_since = {"custom_paid_on": [">=", doc.posting_date]}
+	for order in get_orders_of_receipt(doc) + get_other_orders(doc, paid_since):
 		if order.custom_paid_on and get_missing(order) > 1:
 			order.db_set("custom_paid_on", None)
 
@@ -361,6 +429,8 @@ def is_paid_since(invoices, day):
 
 def has_chosen_installment(order, request):
 	"""After this Full Year link was made, the family has paid Installment I."""
+	if is_allowed_after_installment(order):
+		return False
 	bills = get_same_family(order)
 	first = [bill.name for bill in bills if bill.custom_installment_type == FIRST_INSTALLMENT]
 	return is_paid_online(get_requests("Sales Invoice", first), since=request.creation) or (
@@ -373,7 +443,15 @@ def get_refusal(request_name):
 	request = frappe.db.get_value(
 		"Payment Request",
 		request_name,
-		["name", "docstatus", "reference_doctype", "reference_name", "creation"],
+		[
+			"name",
+			"docstatus",
+			"reference_doctype",
+			"reference_name",
+			"creation",
+			"grand_total",
+			"without_charges",
+		],
 		as_dict=True,
 	)
 	if not request:
@@ -386,6 +464,8 @@ def get_refusal(request_name):
 			return None
 		if order.custom_paid_on:
 			return _("The Full Year fee is paid already.")
+		if is_paid_online(get_requests("Sales Order", [order.name]), since=request.creation):
+			return _("The Full Year fee has been paid online already.")
 		if order.docstatus == 2 or order.status == "Closed":
 			return _("The Full Year offer has ended.")
 		if has_chosen_installment(order, request):
@@ -396,7 +476,32 @@ def get_refusal(request_name):
 			get_requests("Sales Order", [order.name for order in orders])
 		):
 			return _("The Full Year fee is paid already, and Installment I is part of it.")
+		return get_refusal_of_invoice(request)
 	return None
+
+
+def get_refusal_of_invoice(request):
+	"""BILL-04: a link stays in the parent's inbox. After the first payment, whichever way it came, the page
+	does not take the money a second time. The gateway itself only knows payments made with the same link."""
+	bill = frappe.db.get_value(
+		"Sales Invoice",
+		request.reference_name,
+		["docstatus", "company", "customer", "outstanding_amount", "custom_previous_outstanding_amount"],
+		as_dict=True,
+	)
+	if not bill or bill.docstatus == 2:
+		return _("This payment link is no longer valid.")
+	if is_paid_online(get_requests("Sales Invoice", [request.reference_name]), since=request.creation):
+		return _("This invoice has been paid online already.")
+	if flt(bill.outstanding_amount) > 1:
+		return None
+	asked = flt(request.without_charges) or flt(request.grand_total)
+	if asked - flt(bill.custom_previous_outstanding_amount) <= 1:
+		# An advance covered the invoice from the beginning, and the link asks only for previous dues.
+		dues = frappe.db.get_value("Company", bill.company, "outstanding_receivable_account")
+		if flt(get_balances({bill.customer}, {dues}).get((bill.customer, dues))) > 1:
+			return None
+	return _("This invoice is paid already.")
 
 
 def get_orders_of_installment(invoice):
@@ -478,6 +583,8 @@ def close_order(order, request):
 		last_day = request.expiry_date or order.delivery_date
 		if not last_day or getdate(add_months(last_day, MONTHS_FOR_BOOKING)) >= getdate(nowdate()):
 			return False
+		if has_waiting_receipt(order):
+			return False
 		reason = _("Closed: not paid until {0}.").format(frappe.format(last_day, {"fieldtype": "Date"}))
 	order.flags.ignore_permissions = True
 	order.update_status("Closed")
@@ -492,3 +599,25 @@ def has_money(order):
 		return True
 	filters = {"reference_doctype": "Sales Order", "reference_name": order.name, "docstatus": ["<", 2]}
 	return bool(frappe.db.exists("Payment Entry Reference", filters))
+
+
+def has_waiting_receipt(order):
+	"""A draft receipt of the family, made after the offer and without the order in it."""
+	filters = {
+		"payment_type": "Receive",
+		"party_type": "Customer",
+		"party": order.customer,
+		"company": order.company,
+		"docstatus": 0,
+		"creation": [">=", order.creation],
+	}
+	return bool(frappe.db.exists("Payment Entry", filters))
+
+
+def allow_after_installment(names, reason):
+	"""Send Anyway in the Bill Run is the same exception, so the receipt and the closing have to know it."""
+	for name in names:
+		order = frappe.get_doc("Sales Order", name)
+		if not is_offered(order):
+			order.db_set("custom_allow_after_installment", 1)
+			order.add_comment("Info", reason)

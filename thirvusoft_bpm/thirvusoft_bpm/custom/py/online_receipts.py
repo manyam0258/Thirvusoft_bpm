@@ -34,7 +34,7 @@ def prepare_receipts():
 		frappe.db.savepoint("online_receipt")
 		try:
 			prepare_receipt(payment)
-			frappe.db.set_value("Integration Request", payment.name, "custom_payment_created", 1)
+			frappe.db.set_value("Integration Request", payment.name, "custom_payment_created", 1, update_modified=False)
 		except Exception:
 			frappe.db.rollback(save_point="online_receipt")
 			report_once(payment.name)
