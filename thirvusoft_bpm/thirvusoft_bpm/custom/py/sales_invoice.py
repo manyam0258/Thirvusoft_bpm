@@ -68,8 +68,10 @@ def after_insert(doc, method=None):
     fetch_discount(doc)
 
 def validate(doc, method=None):
-    if doc.is_new():
-        fetch_discount(doc)
+    if doc.is_new() and fetch_discount(doc):
+        # ERPNext has added up before. Without this the draft kept the full amount until somebody saved it again.
+        doc.calculate_taxes_and_totals()
+        doc.set_payment_schedule()
     fee_advances.take_advances(doc)
     fetch_guardian_email(doc)
     fetch_previous_outstanding_amount(doc)
@@ -258,6 +260,7 @@ def update_custom_net_payable(doc, method):
 
 
 def fetch_discount(doc):
+    """True if a line has a concession."""
     if not doc.customer:
         return
     
@@ -267,6 +270,7 @@ def fetch_discount(doc):
     dis_doc = frappe.get_all("Discount", filters={"customer": doc.customer}, pluck="name")
     date = doc.get("posting_date") or doc.get("transaction_date")  # a Full Year order has the second one
 
+    found = False
     for item in doc.items:
         comp_dis = frappe.get_all(
             "Component Discount",
@@ -286,6 +290,8 @@ def fetch_discount(doc):
             item.discount_amount = (item.rate / 100) * comp_dis[0]
             item.rate -= item.discount_amount
             item.amount = item.rate * item.qty
+            found = True
+    return found
 
 def get_outstanding_amount(account, party):
     """

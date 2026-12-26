@@ -106,6 +106,41 @@ class TestFeeAdvances(FeeTestCase):
 		self.book(self.dues, credit=70, is_advance="Yes")
 		self.assertBill(self.make_draft(), advance=150, previous=-70, net=780)
 
+	def set_concession(self, percent):
+		self.set_company(custom_enable_discount=1)
+		concession = {"doctype": "Discount", "customer": self.devi.customer}
+		concession["component_discount"] = [
+			{
+				"fee_components": FEE,
+				"discount_percentage": percent,
+				"start_date": add_days(nowdate(), -1),
+				"end_date": add_days(nowdate(), 1),
+			}
+		]
+		frappe.get_doc(concession).insert()
+
+	def test_total_of_the_draft_after_a_concession(self):
+		self.set_concession(40)
+		draft = self.make_draft()
+		self.assertEqual((draft.items[0].rate, draft.grand_total, draft.outstanding_amount), (600, 600, 600))
+		self.assertEqual(draft.custom_net_payable, 600)
+		self.assertEqual(sum(row.payment_amount for row in draft.payment_schedule), 600)
+		draft.save()
+		draft.submit()
+		self.assertEqual((draft.grand_total, draft.outstanding_amount), (600, 600))
+
+	def test_concession_once_when_bills_are_submitted_at_once(self):
+		self.set_concession(40)
+		frappe.db.set_single_value("Education Settings", "auto_submit_sales_invoice", 1)
+		self.addCleanup(frappe.db.set_single_value, "Education Settings", "auto_submit_sales_invoice", 0)
+		schedule = self.make_schedule()
+		schedule.create_fees()
+		bill = {"fee_schedule": schedule.name, "student": self.devi.name}
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", bill, ["docstatus", "grand_total", "custom_net_payable"]),
+			(1, 600, 600),
+		)
+
 	def test_money_that_was_moved_away_is_not_used_again(self):
 		"""Accounts booked it to another account, but did not match the entry with the receipt."""
 		self.receive(400)
