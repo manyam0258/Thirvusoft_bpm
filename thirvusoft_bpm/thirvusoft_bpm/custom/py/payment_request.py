@@ -653,9 +653,11 @@ def build_payment_request(args):
 
     for dim in get_accounting_dimensions():
         pr.update({dim: ref_doc.get(dim)})
-    print_format = get_fee_print_format(ref_doc)
-    # ERPNext v16 refuses a format that the site does not have. The Bill Run sets it itself and stops there.
-    if print_format and frappe.db.get_value("Print Format", print_format, "doc_type") == args.dt:
-        pr.print_format = print_format
+    # The default of the site is a format for invoices. ERPNext v16 refuses a format of another document, and one
+    # that the site does not have. The Bill Run sets the format itself and stops there.
+    choices = [name for name in (get_fee_print_format(ref_doc), pr.print_format) if name]
+    usable = frappe.get_all("Print Format", {"name": ["in", choices], "doc_type": args.dt}, pluck="name")
+    # Empty and not None: with None the insert takes the default again.
+    pr.print_format = next((name for name in choices if name in usable), "")
 
     return pr

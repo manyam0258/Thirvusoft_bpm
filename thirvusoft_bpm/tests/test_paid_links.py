@@ -8,6 +8,7 @@ Run only on an empty test site, never on a site with production data:
 from unittest.mock import patch
 
 import frappe
+from frappe.custom.doctype.property_setter.property_setter import make_property_setter
 from frappe.utils import add_days, add_months, flt, getdate, nowdate
 
 from thirvusoft_bpm.tests.fee_test_case import COMPANY
@@ -17,6 +18,7 @@ from thirvusoft_bpm.thirvusoft_bpm.bill_runs.checks import ROW
 from thirvusoft_bpm.thirvusoft_bpm.custom.py import full_year
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request import make_payment_request_for
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.razorpay_checkout import check_expiry_date
+from thirvusoft_bpm.thirvusoft_bpm.fee_print_formats import create_order_formats
 
 EXCEPTION = "custom_allow_after_installment"
 
@@ -162,6 +164,40 @@ class TestPaidInvoice(PaidTestCase):
 			self.assertEqual(get_format(term), "TM-FEE-DISC-PD")
 			# A format that the site does not have: the request takes the default one, as before.
 			self.assertNotEqual(get_format(offer), "DISC-FEE-PD-FY")
+
+
+class TestListOfPrintFormats(PaidTestCase):
+	"""Production limits the print formats of a request to a list. Without the order formats every mail failed."""
+
+	def tearDown(self):
+		super().tearDown()
+		frappe.clear_cache(doctype="Payment Request")
+
+	def set_list(self, value):
+		make_property_setter("Payment Request", "print_format", "options", value, "Text")
+		frappe.clear_cache(doctype="Payment Request")
+
+	def get_list(self):
+		return frappe.get_meta("Payment Request").get_field("print_format").options
+
+	def test_order_formats_are_added(self):
+		order = self.make_offer()
+		self.set_list("TermFee\nFY-FEE-PD\n")
+		self.assertRaisesRegex(frappe.ValidationError, "Full Year Order", self.request, order)
+		create_order_formats()
+		create_order_formats()
+		self.assertEqual(
+			self.get_list(), "TermFee\nFY-FEE-PD\nFull Year Order\nFull Year Order (Concession)\n"
+		)
+		self.assertEqual(self.request(order).print_format, "Full Year Order")
+		self.assertEqual(frappe.new_doc("Payment Request").print_format, "TermFee")
+
+	def test_default_of_the_list_is_only_for_invoices(self):
+		"""ERPNext v16 stops at a format of another document."""
+		order = self.make_offer()
+		frappe.db.set_value("Sales Order", order.name, "custom_installment_type", None)
+		self.set_list("TermFee\n")
+		self.assertFalse(self.request(order).print_format)
 
 
 class TestFullYearReceipt(PaidTestCase):

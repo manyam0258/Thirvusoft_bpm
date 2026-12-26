@@ -117,6 +117,23 @@ def create_order_formats():
 			doc.update({"doc_type": "Sales Order", "module": "Thirvusoft Bpm", "standard": "No"})
 			doc.update(get_design(name))
 			doc.insert(set_name=name, ignore_permissions=True)
+	allow_order_formats()
+
+
+def allow_order_formats():
+	"""A site can limit the print formats of a Payment Request to a fixed list, and refuses all others.
+
+	The first one of the list is the default of a new request, so ours go to the end.
+	"""
+	filters = {"doc_type": "Payment Request", "field_name": "print_format", "property": "options"}
+	for setter in frappe.get_all("Property Setter", filters=filters, fields=["name", "value"]):
+		known = (setter.value or "").strip("\n").split("\n")
+		missing = [name for name in ORDER_FORMATS if name not in known]
+		if missing and any(known):
+			end = "\n" if setter.value.endswith("\n") else ""  # an empty choice
+			value = "\n".join(known + missing) + end
+			frappe.db.set_value("Property Setter", setter.name, "value", value)
+	frappe.clear_cache(doctype="Payment Request")
 
 
 def keep_old_design(doc):
@@ -126,7 +143,9 @@ def keep_old_design(doc):
 	old = frappe.copy_doc(doc)
 	old.disabled = 1
 	if old.get("print_designer_preview_img"):
-		old.print_designer_preview_img = None  # only a thumbnail; copying it logs an error if the file is gone
+		old.print_designer_preview_img = (
+			None  # only a thumbnail; copying it logs an error if the file is gone
+		)
 	old.insert(set_name=name)
 
 
