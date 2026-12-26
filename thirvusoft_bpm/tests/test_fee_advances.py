@@ -194,6 +194,19 @@ class TestFeeAdvances(FeeTestCase):
 		invoice.submit()
 		self.assertEqual(flt(invoice.total_advance), 350)
 
+	def test_open_amount_after_a_receipt_between_draft_and_submit(self):
+		"""The hook on every change wrote the open amount and the status of the draft back over the right ones."""
+		self.receive(100)
+		part, paid = self.make_draft(), self.make_draft(student=self.esha)
+		self.receive(200)
+		self.receive(TERM, student=self.esha)
+		part.submit()
+		paid.submit()
+		fields = ["outstanding_amount", "status", "custom_net_payable"]
+		for invoice, expected in ((part, (700, "Partly Paid", 700)), (paid, (0, "Paid", 0))):
+			self.assertEqual(frappe.db.get_value("Sales Invoice", invoice.name, fields), expected)
+			self.assertEqual(tuple(invoice.get(field) for field in fields), expected)
+
 	def test_button_of_erpnext_cannot_deduct_the_credit_twice(self):
 		self.receive(300, account=self.dues)
 		invoice = self.make_draft()

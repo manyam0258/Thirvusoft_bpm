@@ -235,6 +235,8 @@ class TestFullYearOrder(FullYearTestCase):
 			{"cost_center_name": "_BILL22 Full Year", "company": COMPANY},
 			{"parent_cost_center": parent},
 		)
+		# The rollback does not reach the cache, and the next test would use a cost center that is gone.
+		self.addCleanup(frappe.clear_document_cache, "Item", FEE)
 		item = frappe.get_doc("Item", FEE)
 		item.set("item_defaults", [{"company": COMPANY, "selling_cost_center": full_year_center}])
 		item.save()

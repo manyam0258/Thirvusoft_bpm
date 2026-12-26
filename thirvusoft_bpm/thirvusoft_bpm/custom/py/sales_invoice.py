@@ -235,28 +235,32 @@ def before_insert(doc, method):
     else:
         doc.custom_previous_outstanding_amount = 0
 
-def update_custom_net_payable(doc, method):
-    """Ensure the net payable calculation does not modify the previous outstanding amount on submission."""
-    latest_outstanding = frappe.db.get_value("Sales Invoice", doc.name, "outstanding_amount")
+def update_custom_net_payable(doc, method=None):
+    """on_change: Net Payable = previous dues as they were on the draft + the open amount of now.
 
+    Only this one field is written. Before, the whole invoice was written from memory: with a receipt that
+    came between draft and submit, the open amount and the status of the draft replaced the right ones.
+    """
+    stored = frappe.db.get_value(
+        "Sales Invoice",
+        doc.name,
+        ["outstanding_amount", "status", "custom_previous_outstanding_amount"],
+        as_dict=True,
+    )
+    if not stored:
+        return
+
+    doc.outstanding_amount = stored.outstanding_amount
+    doc.status = stored.status
+    payable = flt(stored.outstanding_amount)
     if frappe.get_value("Company", doc.company, "enable_prevoius_amount"):
-        # Fetch the previously stored value instead of recalculating
-        previous_outstanding = frappe.db.get_value("Sales Invoice", doc.name, "custom_previous_outstanding_amount")
-        
-        if previous_outstanding is None:
-            previous_outstanding = 0  # Fallback if not set
-
-        doc.custom_net_payable = round_based_on_smallest_currency_fraction(
-            previous_outstanding + latest_outstanding,
-            doc.currency, doc.precision("custom_net_payable")
-        )
-    else:
-        doc.custom_net_payable = round_based_on_smallest_currency_fraction(
-            latest_outstanding,
-            doc.currency, doc.precision("custom_net_payable")
-        )
-
-    doc.db_update()  # Save the updated custom_net_payable value
+        payable += flt(stored.custom_previous_outstanding_amount)
+    doc.custom_net_payable = round_based_on_smallest_currency_fraction(
+        payable, doc.currency, doc.precision("custom_net_payable")
+    )
+    frappe.db.set_value(
+        "Sales Invoice", doc.name, "custom_net_payable", doc.custom_net_payable, update_modified=False
+    )
 
 
 def fetch_discount(doc):
