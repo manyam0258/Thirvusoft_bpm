@@ -106,6 +106,17 @@ class TestFeeAdvances(FeeTestCase):
 		self.book(self.dues, credit=70, is_advance="Yes")
 		self.assertBill(self.make_draft(), advance=150, previous=-70, net=780)
 
+	def test_money_that_was_moved_away_is_not_used_again(self):
+		"""Accounts booked it to another account, but did not match the entry with the receipt."""
+		self.receive(400)
+		moved = self.book(self.advances, debit=300)
+		self.assertEqual(self.make_draft().total_advance, 100)
+		moved.cancel()
+		self.book(self.advances, debit=400)
+		draft = self.make_draft(schedule=self.make_schedule(installment="Installment II"))
+		self.assertEqual((draft.total_advance, len(draft.advances)), (0, 0))
+		self.assertEqual(draft.custom_net_payable, TERM)
+
 	def test_later_receipt_counts_when_the_draft_is_saved_or_submitted(self):
 		self.receive(100)
 		invoice = self.make_draft()

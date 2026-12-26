@@ -163,6 +163,10 @@ def fill_advances(doc, accounts):
 	doc.calculate_taxes_and_totals()  # a concession changes the amount after ERPNext's calculation
 	doc.set("advances", [])
 	left = flt(doc.base_rounded_total) or flt(doc.base_grand_total)
+	# Money that was moved away with a journal entry still counts as unused on the receipt, until somebody matches
+	# the two. The ledger knows better: never take more than it has (BILL-29).
+	balance = sum(get_balances({doc.customer}, accounts).values())
+	left = min(left, max(-balance, 0))
 	for entry in entries:
 		amount = flt(min(left, flt(entry.amount)), doc.precision("total_advance"))
 		if amount <= 0:
