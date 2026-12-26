@@ -645,6 +645,22 @@ class TestFullYearBillRun(FullYearTestCase):
 		comments = {"reference_name": chosen.name, "comment_type": "Info"}
 		self.assertIn(name, frappe.get_all("Comment", comments, pluck="content")[0])
 
+	def test_child_who_left_after_the_bill_gets_no_mail(self):
+		self.set_address_of_all()
+		staying, leaving = self.make_offer(self.esha), self.make_offer(self.farid)
+		invoice = self.make_installment(student=self.farid)
+		enrollment = {"student": self.farid.name, "program": PROGRAM, "docstatus": 1}
+		frappe.db.set_value("Program Enrollment", enrollment, "custom_disabled", 1)
+		name = self.make_run(staying, leaving)
+		rows = self.rows(name)
+		self.assertEqual((rows[staying.name].status, rows[staying.name].reason), ("Ready", None))
+		(other,) = actions.make_runs([invoice.name], "Sales Invoice")
+		for row in (rows[leaving.name], self.rows(other)[invoice.name]):
+			self.assertEqual(row.status, "Held")
+			self.assertIn("The child has left", row.reason)
+		actions.send_anyway([rows[leaving.name].name])
+		self.assertEqual(self.rows(name)[leaving.name].status, "Ready")
+
 	def set_address_of_all(self):
 		for student in (self.esha, self.farid):
 			doc = frappe.get_doc("Student", student.name)

@@ -13,7 +13,7 @@ from frappe.utils import getdate
 
 from thirvusoft_bpm.patches.v15_1 import remove_desk_scripts as scripts
 from thirvusoft_bpm.tests.fee_test_case import COMPANY, PROGRAM, FeeTestCase, get_or_create
-from thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment import stop_retained_seat
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment import get_retained_seats, stop_retained_seat
 
 LEFT = "Transfer Certificate Request"
 
@@ -184,6 +184,53 @@ class TestDeskScripts(FeeTestCase):
 		frappe.db.set_value("Program Enrollment", {"student": self.devi.name}, "docstatus", 2)
 		with self.assertRaisesRegex(frappe.ValidationError, "seat is retained until"):
 			enrollment.insert()
+
+	def set_state(self, request, state):
+		"""As the approval workflow leaves it. Its field is not on every site."""
+		if frappe.db.has_column(LEFT, "workflow_state"):
+			request.db_set({"docstatus": 1, "workflow_state": state})
+			return patch.object(frappe, "get_all", frappe.get_all)
+		request.db_set("docstatus", 1)
+		get_all = frappe.get_all
+
+		def with_state(doctype, *args, **kwargs):
+			if doctype != LEFT:
+				return get_all(doctype, *args, **kwargs)
+			kwargs["fields"] = [field for field in kwargs["fields"] if field != "workflow_state"]
+			return [frappe._dict(row, workflow_state=state) for row in get_all(doctype, *args, **kwargs)]
+
+		return patch.object(frappe, "get_all", with_state)
+
+	def test_rejected_request_does_not_stop_the_enrollment(self):
+		self.set_leaving_accounts()
+		request = self.make_request(seat_retained=1, expected_date_of_leaving="2026-05-31")
+		with self.set_state(request, "TCR Closed"):
+			self.assertEqual(get_retained_seats([self.devi.name]), {})
+		with self.set_state(request, "Certificate Issued"):
+			self.assertEqual(
+				get_retained_seats([self.devi.name, self.esha.name]), {self.devi.name: getdate("2029-05-31")}
+			)
+
+	def test_retained_seat_does_not_stop_the_class(self):
+		self.set_leaving_accounts()
+		request = self.make_request(seat_retained=1, expected_date_of_leaving="2026-05-31")
+		tool = frappe.get_doc(
+			{
+				"doctype": "Program Enrollment Tool",
+				"get_students_from": "Program Enrollment",
+				"program": PROGRAM,
+				"academic_year": frappe.db.get_value(
+					"Program Enrollment", {"student": self.devi.name}, "academic_year"
+				),
+			}
+		)
+		self.assertIn(self.devi.name, [row.student for row in tool.get_students()])
+		with self.set_state(request, "Certificate Issued"):
+			frappe.clear_messages()
+			listed = [row.student for row in tool.get_students()]
+		self.assertNotIn(self.devi.name, listed)
+		self.assertIn(self.esha.name, listed)
+		self.assertIn(self.devi.name, str(frappe.get_message_log()))
 
 	# ------------------------------------------------------------ the scripts on the site
 

@@ -24,6 +24,7 @@ from frappe.utils import (
 from thirvusoft_bpm.thirvusoft_bpm.custom.py import full_year
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import FULL_YEAR, TERM_INSTALLMENTS
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances import get_balances
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment import get_exited_students
 
 RUN = "Bill Run"
 ROW = "Bill Run Invoice"
@@ -214,6 +215,7 @@ def load_invoices(names, company):
 			"student_name",
 			"student_email",
 			"program",
+			"fee_schedule",
 			"due_date",
 			"outstanding_amount",
 			"custom_installment_type",
@@ -268,6 +270,25 @@ def load_orders(names, company):
 	return {order.name: order for order in orders}
 
 
+def mark_students_who_left(bills):
+	"""`left` on bills of children whose enrollment for the year and class of the bill was disabled after the bill
+	was made. Bills made later leave them out anyway (ENR-01)."""
+	schedules = frappe.get_all(
+		"Fee Schedule",
+		filters={"name": ["in", list({bill.fee_schedule for bill in bills if bill.fee_schedule})]},
+		fields=["name", "academic_year", "program"],
+	)
+	classes = {row.name: (row.academic_year, row.program) for row in schedules}
+	by_class = defaultdict(list)
+	for bill in bills:
+		if bill.student and bill.fee_schedule in classes:
+			by_class[classes[bill.fee_schedule]].append(bill)
+	for (academic_year, program), found in by_class.items():
+		left = get_exited_students([bill.student for bill in found], academic_year, program)
+		for bill in found:
+			bill.left = bill.student in left
+
+
 def evaluate(run, rows):
 	"""{row name: values}. `rows` need `name`, the bill, `payment_request` and `send_anyway`."""
 	names = {"Sales Invoice": set(), "Sales Order": set()}
@@ -289,6 +310,7 @@ def evaluate(run, rows):
 		"Sales Invoice": load_invoices(names["Sales Invoice"], company) if names["Sales Invoice"] else {},
 		"Sales Order": load_orders(names["Sales Order"], run.company) if names["Sales Order"] else {},
 	}
+	mark_students_who_left([bill for found in bills.values() for bill in found.values()])
 	students = {bill.student for found in bills.values() for bill in found.values() if bill.student}
 	addresses = get_guardian_addresses(students)
 	requests = {
@@ -392,10 +414,19 @@ def get_reasons_to_look(bill):
 				"Anyway to make an exception."
 			)
 		]
+	reasons = []
+	if bill.get("left"):
+		reasons.append(
+			_(
+				"The child has left, the enrollment is disabled: cancel the bill, or use Send Anyway if the family "
+				"still has to pay it."
+			)
+		)
 	asked = max(bill.net, 0)
 	if abs(asked - max(bill.owed, 0)) <= 1:
-		return []
+		return reasons
 	return [
+		*reasons,
 		_("The request would ask for {0}, but the family owes {1} on the ledger.").format(
 			fmt_money(asked, currency=bill.currency), fmt_money(bill.owed, currency=bill.currency)
 		),

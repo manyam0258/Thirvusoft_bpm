@@ -41,7 +41,7 @@ function add_create_button(frm) {
   if (!['Invoice Pending', 'Order Pending', 'Failed', 'In Process'].includes(frm.doc.status)) return
   const label = makes_orders(frm) ? __('Create Sales Order') : __('Create Sales Invoice')
   if (frm.doc.status === 'In Process') {
-    // No job is running any more, or `refresh` had ended before.
+    // Nothing is working on it any more.
     frm.set_intro(
       __('The work stopped before every child had a bill. Click {0} again: only the missing ones are created.', [
         label.bold(),
