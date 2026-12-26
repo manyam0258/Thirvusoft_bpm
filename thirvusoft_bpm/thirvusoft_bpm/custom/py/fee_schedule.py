@@ -26,8 +26,7 @@ MOST_IN_REQUEST = 10  # as Education does it: more children than this are billed
 class CustomFeeSchedule(FeeSchedule):
 	def onload(self):
 		super().onload()
-		# For the button. Education's own one needs the right to read Education Settings, which accounts do not
-		# have on v16, and it is missing after a run that failed or was interrupted.
+		# For the button, see custom/js/fee_schedule.js
 		self.set_onload("bill_doctype", get_bill_doctype(self))
 		self.set_onload("is_creating", is_creating(self))
 

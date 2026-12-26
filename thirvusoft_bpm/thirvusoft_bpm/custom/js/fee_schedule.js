@@ -1,46 +1,58 @@
-// BILL-35: the button that creates the bills of a schedule. Education's own one is missing for accounts on v16 (it
-// reads Education Settings), and after a run that failed or was interrupted.
+// BILL-35: totals, progress and the button that creates the bills of a schedule, in place of Education's "refresh".
+// That one reads Education Settings, which accounts may not do on v16 (a message on every schedule, and no button),
+// and has no button after a run that failed or was interrupted.
 // BILL-31: bills for chosen students, for example a child who joined after the bill run.
 // BILL-22: a Full Year schedule makes Sales Orders, every other schedule with an installment Sales Invoices.
 
+frappe.ui.form.off('Fee Schedule', 'refresh')
+
 const makes_orders = (frm) => frm.doc.__onload?.bill_doctype === 'Sales Order'
-const get_create_label = (frm) => (makes_orders(frm) ? __('Create Sales Order') : __('Create Sales Invoice'))
-const can_create = (frm) =>
-  frm.doc.docstatus === 1 && frappe.model.can_create(makes_orders(frm) ? 'Sales Order' : 'Sales Invoice')
 
 frappe.ui.form.on('Fee Schedule', {
-  setup(frm) {
-    // Education adds its button later than this script runs. With the same label there is only one: ours.
-    const add_custom_button = frm.add_custom_button.bind(frm)
-    frm.add_custom_button = (label, ...args) => {
-      const is_create_button = [__('Create Sales Invoice'), __('Create Sales Order')].includes(label)
-      if (is_create_button && !can_create(frm)) return
-      return add_custom_button(is_create_button ? get_create_label(frm) : label, ...args)
-    }
-  },
-
   refresh(frm) {
-    if (!can_create(frm)) return
-    const interrupted = frm.doc.status === 'In Process' && !frm.doc.__onload?.is_creating
-    if (frm.doc.status === 'In Process' && !interrupted) return
-    if (interrupted) {
-      frm.set_intro(
-        __('The work stopped before every child had a bill. Click {0} again: only the missing ones are created.', [
-          get_create_label(frm).bold(),
-        ]),
-        'orange'
-      )
+    show_totals(frm)
+    if (frm.doc.status === 'In Process' && frm.doc.__onload?.is_creating) {
+      frm.dashboard.add_progress('Fee Creation Status', '0') // the name that Education's progress messages move
+      return
     }
-    if (interrupted || ['Invoice Pending', 'Order Pending', 'Failed'].includes(frm.doc.status)) {
-      frm.add_custom_button(get_create_label(frm), () =>
-        frappe.call({ method: 'create_fees', doc: frm.doc, freeze: true, callback: () => frm.refresh() })
-      )
-    }
+    if (frm.doc.docstatus !== 1) return
+    if (!frappe.model.can_create(makes_orders(frm) ? 'Sales Order' : 'Sales Invoice')) return
+    add_create_button(frm)
     frm.add_custom_button(makes_orders(frm) ? __('Orders for Students') : __('Invoices for Students'), () =>
       open_student_invoices_dialog(frm)
     )
   },
 })
+
+function show_totals(frm) {
+  const info = frm.doc.__onload?.dashboard_info
+  if (frm.is_new() || !info || !['Order Created', 'Invoice Created'].includes(frm.doc.status)) return
+  frm.dashboard.add_indicator(
+    __('Total Collected: {0}', [format_currency(info.total_paid, info.currency)]),
+    'blue'
+  )
+  frm.dashboard.add_indicator(
+    __('Total Outstanding: {0}', [format_currency(info.total_unpaid, info.currency)]),
+    info.total_unpaid ? 'orange' : 'green'
+  )
+}
+
+function add_create_button(frm) {
+  if (!['Invoice Pending', 'Order Pending', 'Failed', 'In Process'].includes(frm.doc.status)) return
+  const label = makes_orders(frm) ? __('Create Sales Order') : __('Create Sales Invoice')
+  if (frm.doc.status === 'In Process') {
+    // No job is running any more, or `refresh` had ended before.
+    frm.set_intro(
+      __('The work stopped before every child had a bill. Click {0} again: only the missing ones are created.', [
+        label.bold(),
+      ]),
+      'orange'
+    )
+  }
+  frm.add_custom_button(label, () =>
+    frappe.call({ method: 'create_fees', doc: frm.doc, freeze: true, callback: () => frm.refresh() })
+  )
+}
 
 function open_student_invoices_dialog(frm) {
   const today = frappe.datetime.get_today()
