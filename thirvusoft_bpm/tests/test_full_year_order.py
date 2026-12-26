@@ -228,6 +228,18 @@ class TestFullYearOrder(FullYearTestCase):
 		schedule.create_fees()
 		self.assertEqual(frappe.db.count("Sales Order", {"fee_schedule": schedule.name}), len(orders))
 
+	def test_cost_center_of_the_item(self):
+		parent = frappe.db.get_value("Cost Center", self.cost_center, "parent_cost_center")
+		full_year_center = get_or_create(
+			"Cost Center",
+			{"cost_center_name": "_BILL22 Full Year", "company": COMPANY},
+			{"parent_cost_center": parent},
+		)
+		item = frappe.get_doc("Item", FEE)
+		item.set("item_defaults", [{"company": COMPANY, "selling_cost_center": full_year_center}])
+		item.save()
+		self.assertEqual(self.make_offer().items[0].cost_center, full_year_center)
+
 	def test_an_error_is_shown_and_the_others_have_their_order(self):
 		schedule = self.make_full_year_schedule()
 		make = student_invoices.get_fees_mapped_doc

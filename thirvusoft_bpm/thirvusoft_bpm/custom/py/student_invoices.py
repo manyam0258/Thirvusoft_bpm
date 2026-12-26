@@ -168,11 +168,13 @@ def make_bill(schedule, student, posting_date, due_date):
 	if doctype == "Sales Order":
 		bill.update({"transaction_date": posting_date, "delivery_date": due_date})
 		for item in bill.items:
-			item.update({"qty": 1, "delivery_date": due_date})
+			item.delivery_date = due_date
 	else:
 		bill.update({"set_posting_time": 1, "posting_date": posting_date, "due_date": due_date})
-		for item in bill.items:
-			item.update({"qty": 1, "cost_center": ""})  # as Education does it
+	for item in bill.items:
+		# Empty, so that ERPNext takes the cost center of the item. A new row starts with the general one of the
+		# Company. Education empties it on invoices only.
+		item.update({"qty": 1, "cost_center": ""})
 	bill.insert()
 	return bill
 
