@@ -8,4 +8,4 @@ thirvusoft_bpm.patches.v15_1.fee_formats_without_print_designer
 thirvusoft_bpm.patches.v15_1.remove_unused_doctypes_and_report
 thirvusoft_bpm.patches.v15_1.remove_fees_receivable_report
 thirvusoft_bpm.patches.v15_1.full_year_order
-thirvusoft_bpm.patches.v15_1.desk_scripts_to_code
+thirvusoft_bpm.patches.v15_1.remove_desk_scripts

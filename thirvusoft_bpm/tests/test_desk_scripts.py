@@ -1,16 +1,17 @@
 """CLN-04: what scripts on the site did before: customer and address of an applicant, the applicant's customer for
-the student, the leaving request, the retained seat, and the patch that switches the scripts off.
+the student, the leaving request, the retained seat, and the patch that removes the scripts from the site.
 
 Run only on an empty test site, never on a site with production data:
     bench --site fkslive-unittest run-tests --app thirvusoft_bpm --module thirvusoft_bpm.tests.test_desk_scripts
 """
 
 import os
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import getdate
 
-from thirvusoft_bpm.patches.v15_1 import desk_scripts_to_code as scripts
+from thirvusoft_bpm.patches.v15_1 import remove_desk_scripts as scripts
 from thirvusoft_bpm.tests.fee_test_case import COMPANY, PROGRAM, FeeTestCase, get_or_create
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment import stop_retained_seat
 
@@ -186,41 +187,48 @@ class TestDeskScripts(FeeTestCase):
 
 	# ------------------------------------------------------------ the scripts on the site
 
-	def test_patch_switches_the_scripts_off(self):
-		server = self.make_script(
+	def make_job(self, script="pass"):
+		return self.make_script(
 			"Server Script",
 			"Payment entry automations",
 			script_type="Scheduler Event",
 			event_frequency="Cron",
 			cron_format="* * * * *",
-			script="pass",
+			script=script,
 			disabled=0,
 		)
-		client = self.make_script("Client Script", "student", dt="Student", script="", enabled=1)
-		other = self.make_script("Client Script", "_dsk other", dt="Student", script="", enabled=1)
-		jobs = {"server_script": server}
-		self.assertEqual(frappe.db.get_value("Scheduled Job Type", jobs, "stopped"), 0)
-		scripts.execute()
-		scripts.execute()
-		self.assertTrue(frappe.db.get_value("Server Script", server, "disabled"))
-		self.assertEqual(frappe.db.get_value("Scheduled Job Type", jobs, "stopped"), 1)
-		self.assertFalse(frappe.db.get_value("Client Script", client, "enabled"))
-		self.assertTrue(frappe.db.get_value("Client Script", other, "enabled"))
 
-	def test_job_is_stopped_although_the_script_is_off(self):
-		"""A restored copy: our guard switches the script off with SQL and the job stays."""
-		server = self.make_script(
-			"Server Script",
-			"Payment entry automations",
-			script_type="Scheduler Event",
-			event_frequency="Cron",
-			cron_format="* * * * *",
-			script="pass",
-			disabled=0,
+	def test_patch_removes_the_scripts(self):
+		server = self.make_job()
+		client = self.make_script("Client Script", "student", dt="Student", script="// old", enabled=1)
+		other = self.make_script("Client Script", "_dsk other", dt="Student", script="// old", enabled=1)
+		known = {"Payment entry automations": scripts.get_print("pass")}
+		self.assertTrue(frappe.db.exists("Scheduled Job Type", {"server_script": server}))
+		with (
+			patch.object(scripts, "SERVER_SCRIPTS", known),
+			patch.object(scripts, "CLIENT_SCRIPTS", {"student": scripts.get_print("// old")}),
+		):
+			scripts.execute()
+			scripts.execute()
+		self.assertFalse(frappe.db.exists("Server Script", server))
+		self.assertFalse(frappe.db.exists("Scheduled Job Type", {"server_script": server}))
+		self.assertFalse(frappe.db.exists("Client Script", client))
+		self.assertTrue(frappe.db.get_value("Client Script", other, "enabled"))
+		kept = frappe.get_all(
+			"Deleted Document", {"deleted_name": ["in", [server, client]]}, pluck="deleted_name"
 		)
-		frappe.db.set_value("Server Script", server, "disabled", 1)
-		scripts.execute()
+		self.assertEqual(sorted(kept), sorted([server, client]))
+
+	def test_a_changed_script_is_switched_off_and_stays(self):
+		"""Somebody has changed it on production after it was moved: the change must not get lost."""
+		server = self.make_job("pass  # changed")
+		client = self.make_script("Client Script", "student", dt="Student", script="// changed", enabled=1)
+		with patch.object(scripts.frappe, "log_error") as log_error:
+			scripts.execute()
+		self.assertEqual(log_error.call_count, 2)
+		self.assertTrue(frappe.db.get_value("Server Script", server, "disabled"))
 		self.assertEqual(frappe.db.get_value("Scheduled Job Type", {"server_script": server}, "stopped"), 1)
+		self.assertFalse(frappe.db.get_value("Client Script", client, "enabled"))
 
 	def make_script(self, doctype, name, **values):
 		frappe.delete_doc(doctype, name, force=True, ignore_missing=True)
@@ -233,5 +241,5 @@ class TestDeskScripts(FeeTestCase):
 		files = os.listdir(frappe.get_app_path("thirvusoft_bpm", "fixtures"))
 		self.assertFalse({"server_script.json", "client_script.json"} & set(files))
 		self.assertFalse(frappe.get_hooks("fixtures", app_name="thirvusoft_bpm"))
-		active = {"disabled": 0, "name": ["in", scripts.SERVER_SCRIPTS]}
-		self.assertFalse(frappe.db.exists("Server Script", active))
+		self.assertFalse(frappe.db.exists("Server Script", {"name": ["in", list(scripts.SERVER_SCRIPTS)]}))
+		self.assertFalse(frappe.db.exists("Client Script", {"name": ["in", list(scripts.CLIENT_SCRIPTS)]}))
