@@ -12,6 +12,7 @@ from frappe import _
 from frappe.query_builder.functions import Count, Sum
 from frappe.utils import cint, flt, now_datetime, strip_html
 from frappe.utils.data import get_url_to_form
+from frappe.utils.synchronization import filelock
 
 from thirvusoft_bpm.thirvusoft_bpm.bill_runs.checks import (
 	FAILED,
@@ -93,8 +94,8 @@ def save_counts(name):
 
 
 def send_row(run, name):
-	"""False if it failed. After a conflict with other work, for example the run of another school that takes
-	the next number of a request at the same moment, it is done again."""
+	"""False if it failed. After a conflict with other work, for example a request that staff make by hand at
+	the same moment, it is done again."""
 
 	def send():
 		with own_transaction():
@@ -118,7 +119,12 @@ def send_invoice(run, name):
 	# First, because it saves the transaction (access log): nothing may be half done by then. And without the PDF
 	# there must be no request.
 	pdf = make_pdf(row)
+	# The runs of two schools work side by side, but they take turns here: both need the next number of a request.
+	with filelock("bill_run_request", timeout=60), own_transaction():
+		send_request(run, name, pdf)
 
+
+def send_request(run, name, pdf):
 	row = frappe.get_doc(ROW, name, for_update=True)
 	# Two runs can hold the same invoice: the second one waits here and then finds the request of the first.
 	doctype, bill = get_bill(row)
