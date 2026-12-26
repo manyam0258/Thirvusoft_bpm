@@ -1,9 +1,12 @@
-"""BILL-31: bills of a Fee Schedule for chosen students, for example a child who joined after the run.
+"""BILL-31, BILL-35: the bills of a Fee Schedule, for all children of its student groups, or for chosen ones, for
+example a child who joined after the run.
 
-A Full Year schedule makes Sales Orders (BILL-22), every other schedule Sales Invoices.
+A Full Year schedule makes Sales Orders (BILL-22), every other schedule with an installment Sales Invoices. "Create
+Sales Order" in Education Settings decides only about schedules without an installment (BILL-34).
 
-The invoice is the same draft as in the run (items, installment type, previous dues, advances), only with its
-own dates. A child who has a bill for the installment already is not offered and gets no second one.
+- A child gets each bill once: see `get_billed_students`.
+- Each bill is saved on its own: see `create_bill`. A problem of one child does not stop the others, and what is
+  done stays when the work is interrupted. The next click makes only what is missing.
 """
 
 import frappe
@@ -11,19 +14,30 @@ from education.education.doctype.fee_schedule.fee_schedule import (
 	get_customer_from_student,
 	get_fees_mapped_doc,
 )
+from education.education.doctype.fee_schedule.fee_schedule import get_students as get_members
 from frappe import _
 from frappe.query_builder.functions import Coalesce
-from frappe.utils import getdate, strip_html
+from frappe.utils import cint, getdate, strip_html
+from frappe.utils.background_jobs import is_job_enqueued
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import FULL_YEAR
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances import stop_on_setup_problems
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment import get_exited_students
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.transactions import CONFLICTS, own_transaction, try_again
 
 MOST_AT_ONCE = 50
 
 
 def get_bill_doctype(schedule):
-	return "Sales Order" if schedule.get("custom_installment_type") == FULL_YEAR else "Sales Invoice"
+	installment = schedule.get("custom_installment_type")
+	if installment:
+		makes_orders = installment == FULL_YEAR
+	else:
+		makes_orders = cint(frappe.db.get_single_value("Education Settings", "create_so"))
+	return "Sales Order" if makes_orders else "Sales Invoice"
+
+
+# ------------------------------------------------------------------ bills for chosen children
 
 
 @frappe.whitelist()
@@ -32,15 +46,15 @@ def get_students(fee_schedule, txt=None):
 	The others are marked, because another branch or group can have another fee."""
 	schedule = get_schedule(fee_schedule)
 	text = (txt or "").strip().lower()
-	members = get_group_students(schedule)
+	members, billed = get_group_students(schedule), get_billed_students(schedule)
 	found = [
 		{
 			"value": student,
 			"label": student,
 			"description": name if student in members else _("{0} (not in the student groups)").format(name),
 		}
-		for student, name in get_open_students(schedule).items()
-		if text in f"{student} {name}".lower()
+		for student, name in get_enrolled_students(schedule).items()
+		if student not in billed and text in f"{student} {name}".lower()
 	]
 	return sorted(found, key=lambda row: row["value"] not in members)[:MOST_AT_ONCE]
 
@@ -55,22 +69,19 @@ def create_invoices(fee_schedule, students, posting_date, due_date):
 	if getdate(due_date) < getdate(posting_date):
 		frappe.throw(_("The due date cannot be before the posting date."))
 
-	# Locked, so that a second click waits and then finds the invoices.
-	schedule = get_schedule(fee_schedule, for_update=True)
+	schedule = get_schedule(fee_schedule)
 	stop_on_setup_problems(schedule.company, schedule.get("custom_installment_type"))
-	names, billed = get_enrolled_students(schedule), get_billed_students(schedule)
+	names = get_enrolled_students(schedule)
 
 	result = {"doctype": get_bill_doctype(schedule), "created": [], "failed": []}
 	for student in students:
 		row = {"student": student, "student_name": names.get(student)}
-		if student in billed:
-			reason = _("Has a bill already: {0}").format(billed[student])
-		elif student not in names:
+		if student in names:
+			row["invoice"], reason = create_bill(schedule, student, posting_date, due_date)
+		else:
 			reason = _("Not enrolled in {0} for {1}, or left.").format(
 				schedule.program, schedule.academic_year
 			)
-		else:
-			row["invoice"], reason = create_invoice(schedule, student, posting_date, due_date)
 		row["reason"] = reason
 		result["failed" if reason else "created"].append(row)
 
@@ -78,18 +89,71 @@ def create_invoices(fee_schedule, students, posting_date, due_date):
 	return result
 
 
-def create_invoice(schedule, student, posting_date, due_date):
-	"""(invoice, None) or (None, reason)."""
+def get_schedule(name):
+	schedule = frappe.get_doc("Fee Schedule", name)
+	schedule.check_permission("read")
+	check_schedule(schedule)
+	return schedule
+
+
+def check_schedule(schedule):
+	frappe.has_permission(get_bill_doctype(schedule), "create", throw=True)
+	if schedule.docstatus != 1:
+		frappe.throw(_("Submit the Fee Schedule first."))
+	if is_creating(schedule):
+		frappe.throw(_("The bills of this schedule are being created. Try again when that is done."))
+
+
+def get_job_id(schedule):
+	return f"fee_schedule::{schedule.name}"
+
+
+def is_creating(schedule):
+	"""The status alone does not tell: it stays "In Process" when the job was interrupted, for example by an
+	update of the site."""
+	return schedule.status == "In Process" and is_job_enqueued(get_job_id(schedule))
+
+
+# ------------------------------------------------------------------ one bill
+
+
+def create_bill(schedule, student, posting_date, due_date, submit=False):
+	"""(name, None) or (None, reason). A conflict that does not go away is raised: it is not about this child."""
+
+	def save():
+		with own_transaction():
+			# The bills of a company share one number series, so one bill at a time. This lock comes first: what
+			# others saved while we waited is then seen by the check, and by the database when it takes the
+			# next number.
+			frappe.db.get_value("Company", schedule.company, "name", for_update=True)
+			existing = get_billed_students(schedule, student).get(student)
+			if existing:
+				frappe.throw(_("Has a bill already: {0}").format(existing.name))
+			bill = make_bill(schedule, student, posting_date, due_date)
+			if submit:
+				bill.submit()
+			return bill.name
+
 	messages = len(frappe.local.message_log)
-	frappe.db.savepoint("student_invoice")
 	try:
-		return make_bill(schedule, student, posting_date, due_date).name, None
-	except frappe.PermissionError:
+		return try_again(save), None
+	except (frappe.PermissionError, *CONFLICTS):
 		raise
-	except frappe.ValidationError as error:
-		frappe.db.rollback(save_point="student_invoice")
+	except Exception as error:
 		frappe.local.message_log = frappe.local.message_log[:messages]
-		return None, strip_html(str(error))
+		if not isinstance(error, frappe.ValidationError):
+			frappe.log_error(
+				title=f"No bill for {student}",
+				reference_doctype="Fee Schedule",
+				reference_name=schedule.name,
+			)
+		return None, get_reason(error)
+
+
+def get_reason(error):
+	if isinstance(error, CONFLICTS):
+		return _("Other work kept the database busy. Try again in a few minutes.")
+	return strip_html(str(error)).strip() or type(error).__name__
 
 
 def make_bill(schedule, student, posting_date, due_date):
@@ -108,20 +172,12 @@ def make_bill(schedule, student, posting_date, due_date):
 	else:
 		bill.update({"set_posting_time": 1, "posting_date": posting_date, "due_date": due_date})
 		for item in bill.items:
-			item.update({"qty": 1, "cost_center": ""})  # as Education does it in the run
+			item.update({"qty": 1, "cost_center": ""})  # as Education does it
 	bill.insert()
 	return bill
 
 
-def get_schedule(name, for_update=False):
-	schedule = frappe.get_doc("Fee Schedule", name, for_update=for_update)
-	frappe.has_permission(get_bill_doctype(schedule), "create", throw=True)
-	schedule.check_permission("read")
-	if schedule.docstatus != 1:
-		frappe.throw(_("Submit the Fee Schedule first."))
-	if schedule.status == "In Process":
-		frappe.throw(_("The invoices of this schedule are being created. Try again when that is done."))
-	return schedule
+# ------------------------------------------------------------------ who gets a bill, who has one
 
 
 def get_enrolled_students(schedule):
@@ -137,93 +193,106 @@ def get_enrolled_students(schedule):
 	return {row.student: row.student_name or "" for row in rows if row.student not in left}
 
 
-def get_billed_students(schedule):
-	"""{student: invoice} with a draft or submitted bill of this schedule or of its installment and year."""
-	invoice, other = frappe.qb.DocType("Sales Invoice"), frappe.qb.DocType("Fee Schedule")
-	enrollment = frappe.qb.DocType("Program Enrollment")
-	same = invoice.fee_schedule == schedule.name
+def get_group_students(schedule):
+	"""{student: name} of the children the schedule is for: in its student groups, enrolled for the year, not
+	left. Each child once, because some have two enrollments."""
+	found = {}
+	for group in schedule.student_groups:
+		for row in get_members(
+			group.student_group, schedule.academic_year, schedule.academic_term, schedule.student_category
+		):
+			found.setdefault(row.student, row.student_name or "")
+	left = get_exited_students(found, schedule.academic_year, schedule.program)
+	return {student: name for student, name in found.items() if student not in left}
+
+
+def get_billed_students(schedule, student=None):
+	"""{student: bill} with a draft or submitted bill of this schedule, or of its installment, year and company.
+	With `student` only for this child, which is quick.
+
+	The installment alone does not decide: Annual Fee and Late Fees run under an installment too. So the bill must
+	have a fee item in common with this schedule, or come from the schedule of another program: a child with two
+	enrollments pays only once.
+	"""
+	customer = frappe.db.get_value("Student", student, "customer") if student else None
+	if student and not customer:
+		return {}
+	rows = get_same_invoices(schedule, customer)
+	if get_bill_doctype(schedule) == "Sales Order":
+		rows += get_same_orders(schedule, customer)
+	return {row.student: row for row in rows if row.student}
+
+
+def get_same_invoices(schedule, customer=None):
+	invoice, item = frappe.qb.DocType("Sales Invoice"), frappe.qb.DocType("Sales Invoice Item")
+	other, enrollment = frappe.qb.DocType("Fee Schedule"), frappe.qb.DocType("Program Enrollment")
+	items = [row.item for row in schedule.components if row.item] or [""]
+	has_same_item = item.name.isnotnull()
+
+	same = (invoice.fee_schedule == schedule.name) & has_same_item
 	installment = schedule.get("custom_installment_type")
 	if installment:
+		same_fees = has_same_item
+		if schedule.program:
+			same_fees |= other.program != schedule.program
 		# An invoice made by hand has no schedule: then the year of the enrollment counts.
-		same |= (invoice.custom_installment_type == installment) & (
-			Coalesce(other.academic_year, enrollment.academic_year) == schedule.academic_year
+		year = Coalesce(other.academic_year, enrollment.academic_year)
+		same |= (
+			(invoice.custom_installment_type == installment) & (year == schedule.academic_year) & same_fees
 		)
-	found = {}
-	if get_bill_doctype(schedule) == "Sales Order":
-		order = frappe.qb.DocType("Sales Order")
-		found = dict(
-			(
-				frappe.qb.from_(order)
-				.join(other)
-				.on(other.name == order.fee_schedule)
-				.select(order.student, order.name)
-				.where(order.docstatus < 2)
-				.where(order.company == schedule.company)
-				.where(order.custom_installment_type == installment)
-				.where(other.academic_year == schedule.academic_year)
-			).run()
-		)
-	rows = (
+
+	query = (
 		frappe.qb.from_(invoice)
 		.left_join(other)
 		.on(other.name == invoice.fee_schedule)
 		.left_join(enrollment)
 		.on(enrollment.name == invoice.program_enrollment)
-		.select(invoice.student, invoice.name)
+		.left_join(item)
+		.on((item.parent == invoice.name) & item.item_code.isin(items))
+		.select(invoice.student, invoice.name, invoice.fee_schedule, invoice.program)
+		.distinct()
 		.where(invoice.docstatus < 2)
 		.where(invoice.is_return == 0)
 		.where(invoice.company == schedule.company)
 		.where(same)
-	).run()
-	return {student: name for student, name in (*rows, *found.items()) if student}
-
-
-def get_open_students(schedule):
-	billed = get_billed_students(schedule)
-	return {
-		student: name for student, name in get_enrolled_students(schedule).items() if student not in billed
-	}
-
-
-def get_group_students(schedule):
-	groups = [row.student_group for row in schedule.student_groups if row.student_group]
-	return set(
-		frappe.get_all(
-			"Student Group Student",
-			filters={"parenttype": "Student Group", "parent": ["in", groups], "active": 1},
-			pluck="student",
-		)
 	)
+	if customer:
+		query = query.where(invoice.customer == customer)
+	return query.run(as_dict=True)
+
+
+def get_same_orders(schedule, customer=None):
+	order, other = frappe.qb.DocType("Sales Order"), frappe.qb.DocType("Fee Schedule")
+	same = order.fee_schedule == schedule.name
+	installment = schedule.get("custom_installment_type")
+	if installment:
+		same |= (order.custom_installment_type == installment) & (
+			other.academic_year == schedule.academic_year
+		)
+	query = (
+		frappe.qb.from_(order)
+		.join(other)
+		.on(other.name == order.fee_schedule)
+		.select(order.student, order.name, order.fee_schedule, order.program)
+		.where(order.docstatus < 2)
+		.where(order.company == schedule.company)
+		.where(same)
+	)
+	if customer:
+		query = query.where(order.customer == customer)
+	return query.run(as_dict=True)
+
+
+# ------------------------------------------------------------------ status of the schedule
 
 
 def update_status(schedule):
 	"""When the last child of the groups has a bill, the button for the whole schedule goes away."""
-	if schedule.status in ("Invoice Pending", "Order Pending") and not get_group_students(schedule) & set(
-		get_open_students(schedule)
-	):
-		schedule.db_set("status", get_created_status(schedule))
+	if schedule.status not in ("Invoice Pending", "Order Pending", "Failed"):
+		return
+	if not get_group_students(schedule).keys() - get_billed_students(schedule).keys():
+		schedule.db_set({"status": get_created_status(schedule), "error_log": None})
 
 
 def get_created_status(schedule):
 	return "Order Created" if get_bill_doctype(schedule) == "Sales Order" else "Invoice Created"
-
-
-def stop_if_invoices_exist(schedule):
-	"""Education creates an invoice for every child in the groups, also for one who has it already."""
-	filters = {"fee_schedule": schedule.name, "docstatus": ["<", 2]}
-	existing = frappe.db.count("Sales Invoice", {**filters, "is_return": 0})
-	if get_bill_doctype(schedule) == "Sales Order":
-		existing += frappe.db.count("Sales Order", filters)
-	if existing:
-		frappe.throw(
-			_(
-				"Nothing was created. Some children have a bill from this schedule already ({0}) and would get a "
-				"second one. Use <b>{1}</b> for the others, or delete the drafts first."
-			).format(
-				existing,
-				_("Orders for Students")
-				if get_bill_doctype(schedule) == "Sales Order"
-				else _("Invoices for Students"),
-			),
-			title=_("Bills exist"),
-		)

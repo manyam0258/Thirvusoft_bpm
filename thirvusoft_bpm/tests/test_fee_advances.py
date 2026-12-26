@@ -243,9 +243,10 @@ class TestFeeAdvances(FeeTestCase):
 
 	def test_invoices_are_created_when_all_is_set(self):
 		schedule = self.make_schedule()
-		with patch.object(type(schedule).__mro__[1], "create_fees") as create:
-			schedule.create_fees()
-		create.assert_called_once()
+		schedule.create_fees()
+		self.assertEqual(
+			frappe.db.count("Sales Invoice", {"fee_schedule": schedule.name}), len(self.group_students)
+		)
 
 	# ------------------------------------------------------------ Set Advance
 
@@ -463,12 +464,13 @@ class TestFeeAdvances(FeeTestCase):
 		self.assertTrue(result["failed"][0]["reason"])
 		self.assertTrue(frappe.db.exists("Sales Invoice", result["created"][0]["invoice"]))
 
-	def test_whole_schedule_is_stopped_after_single_invoices(self):
+	def test_whole_schedule_after_single_invoices(self):
 		schedule = self.make_schedule()
 		self.create_for(schedule, self.devi)
 		schedule.reload()
-		with self.assertRaisesRegex(frappe.ValidationError, "from this schedule already"):
-			schedule.create_fees()
+		schedule.create_fees()
+		students = frappe.get_all("Sales Invoice", {"fee_schedule": schedule.name}, pluck="student")
+		self.assertEqual(sorted(students), sorted(self.group_students))
 
 	def test_schedule_is_done_when_all_children_have_a_bill(self):
 		schedule = self.make_schedule()

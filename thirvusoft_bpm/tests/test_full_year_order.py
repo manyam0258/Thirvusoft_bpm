@@ -224,11 +224,11 @@ class TestFullYearOrder(FullYearTestCase):
 		self.assertEqual(getdate(order.delivery_date), getdate(schedule.due_date))
 		self.assertOrder(order, previous=0, advance=0, net=ASKED)
 
-		schedule.reload()
-		with self.assertRaisesRegex(frappe.ValidationError, "already"):
-			schedule.create_fees()
+		# A second click makes no second order.
+		schedule.create_fees()
+		self.assertEqual(frappe.db.count("Sales Order", {"fee_schedule": schedule.name}), len(orders))
 
-	def test_an_error_creates_no_order_and_is_shown(self):
+	def test_an_error_is_shown_and_the_others_have_their_order(self):
 		schedule = self.make_full_year_schedule()
 		make = student_invoices.get_fees_mapped_doc
 
@@ -243,7 +243,8 @@ class TestFullYearOrder(FullYearTestCase):
 		status, error = frappe.db.get_value("Fee Schedule", schedule.name, ["status", "error_log"])
 		self.assertEqual(status, "Failed")
 		self.assertIn(self.farid.name, error)
-		self.assertFalse(frappe.db.exists("Sales Order", {"fee_schedule": schedule.name}))
+		orders = frappe.get_all("Sales Order", {"fee_schedule": schedule.name}, pluck="student")
+		self.assertEqual(set(orders), self.group_students - {self.farid.name})
 
 	def test_other_schedules_still_make_invoices(self):
 		schedule = self.make_schedule()

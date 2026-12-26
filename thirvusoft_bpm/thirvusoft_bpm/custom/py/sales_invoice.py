@@ -21,14 +21,31 @@ def guardian_emails(student):
     return get_guardian_details(student)
 
 
-def get_guardian_details(student):
+def get_enrollment(student, fee_schedule=None):
+    """The enrollment a bill is for: the one of the year of its Fee Schedule. The latest one is wrong as soon as
+    the child is promoted, and for a child with two enrollments in one year (BILL-35)."""
     enrollments = frappe.get_all(
         "Program Enrollment",
         {"student": student},
-        ["name", "program", "creation"],
+        ["name", "program", "academic_year", "docstatus", "custom_disabled"],
         order_by='creation desc',
-        page_length=1
     )
+    schedule = fee_schedule and frappe.db.get_value(
+        "Fee Schedule", fee_schedule, ["academic_year", "program"], as_dict=True
+    )
+    if not enrollments or not schedule:
+        return enrollments[0] if enrollments else frappe._dict()
+    # max takes the first one of equals, so the latest
+    return max(enrollments, key=lambda row: (
+        row.academic_year == schedule.academic_year,
+        row.docstatus == 1,
+        row.program == schedule.program,
+        not row.custom_disabled,
+    ))
+
+
+def get_guardian_details(student, fee_schedule=None):
+    enrollment = get_enrollment(student, fee_schedule)
 
     emails = frappe.db.sql("""
         SELECT g.email_address AS student_emails
@@ -42,8 +59,8 @@ def get_guardian_details(student):
     concatenated_emails = ",".join([entry["student_emails"] for entry in emails if entry["student_emails"]])
 
     return {
-        "program_enrollment": enrollments[0]["name"] if enrollments else "",
-        "program": enrollments[0]["program"] if enrollments else "",
+        "program_enrollment": enrollment.get("name") or "",
+        "program": enrollment.get("program") or "",
         "concatenated_emails": concatenated_emails
     }
 
@@ -59,7 +76,7 @@ def validate(doc, method=None):
 
 def fetch_guardian_email(doc):
     if doc.is_new():  # Only set values when the document is create
-        values = get_guardian_details(doc.student)
+        values = get_guardian_details(doc.student, doc.get("fee_schedule"))
         doc.student_email = values.get("concatenated_emails")
         doc.program_enrollment = values.get("program_enrollment")
         doc.program = values.get("program")

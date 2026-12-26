@@ -1,22 +1,41 @@
+// BILL-35: the button that creates the bills of a schedule. Education's own one is missing for accounts on v16 (it
+// reads Education Settings), and after a run that failed or was interrupted.
 // BILL-31: bills for chosen students, for example a child who joined after the bill run.
-// BILL-22: a Full Year schedule makes Sales Orders, every other schedule Sales Invoices.
+// BILL-22: a Full Year schedule makes Sales Orders, every other schedule with an installment Sales Invoices.
 
-const makes_orders = (frm) => frm.doc.custom_installment_type === 'Full Year'
+const makes_orders = (frm) => frm.doc.__onload?.bill_doctype === 'Sales Order'
+const get_create_label = (frm) => (makes_orders(frm) ? __('Create Sales Order') : __('Create Sales Invoice'))
+const can_create = (frm) =>
+  frm.doc.docstatus === 1 && frappe.model.can_create(makes_orders(frm) ? 'Sales Order' : 'Sales Invoice')
 
 frappe.ui.form.on('Fee Schedule', {
   setup(frm) {
-    // Education names its button after one setting for all schedules, and adds it later than this script runs.
+    // Education adds its button later than this script runs. With the same label there is only one: ours.
     const add_custom_button = frm.add_custom_button.bind(frm)
-    frm.add_custom_button = (label, ...args) =>
-      add_custom_button(
-        makes_orders(frm) && label === __('Create Sales Invoice') ? __('Create Sales Order') : label,
-        ...args
-      )
+    frm.add_custom_button = (label, ...args) => {
+      const is_create_button = [__('Create Sales Invoice'), __('Create Sales Order')].includes(label)
+      if (is_create_button && !can_create(frm)) return
+      return add_custom_button(is_create_button ? get_create_label(frm) : label, ...args)
+    }
   },
 
   refresh(frm) {
-    if (frm.doc.docstatus !== 1 || frm.doc.status === 'In Process') return
-    if (!frappe.model.can_create(makes_orders(frm) ? 'Sales Order' : 'Sales Invoice')) return
+    if (!can_create(frm)) return
+    const interrupted = frm.doc.status === 'In Process' && !frm.doc.__onload?.is_creating
+    if (frm.doc.status === 'In Process' && !interrupted) return
+    if (interrupted) {
+      frm.set_intro(
+        __('The work stopped before every child had a bill. Click {0} again: only the missing ones are created.', [
+          get_create_label(frm).bold(),
+        ]),
+        'orange'
+      )
+    }
+    if (interrupted || ['Invoice Pending', 'Order Pending', 'Failed'].includes(frm.doc.status)) {
+      frm.add_custom_button(get_create_label(frm), () =>
+        frappe.call({ method: 'create_fees', doc: frm.doc, freeze: true, callback: () => frm.refresh() })
+      )
+    }
     frm.add_custom_button(makes_orders(frm) ? __('Orders for Students') : __('Invoices for Students'), () =>
       open_student_invoices_dialog(frm)
     )
