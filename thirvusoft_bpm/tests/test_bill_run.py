@@ -255,7 +255,7 @@ class TestBillRun(FrappeTestCase):
 		created = frappe.get_all(
 			"Fee Schedule",
 			filters={"name": ["not in", list(before) or [""]]},
-			fields=["custom_installment_type", "cost_center"],
+			fields=["custom_installment_type", "cost_center", "naming_series"],
 		)
 		self.assertEqual(
 			sorted((s.custom_installment_type, s.cost_center) for s in created),
@@ -264,6 +264,10 @@ class TestBillRun(FrappeTestCase):
 				("Installment III", self.structure_cost_center),
 			],
 		)
+		# v16 copies fields that are "No Copy" in the target: the schedule must keep its own series
+		own_series = frappe.get_meta("Fee Schedule").get_field("naming_series").options.split("\n")
+		self.assertNotIn(self.term_structure.naming_series, own_series)
+		self.assertTrue(all(s.naming_series in own_series for s in created), created)
 
 	def test_dialog_rejects_unknown_installment_type(self):
 		dialog_values = {

@@ -107,7 +107,7 @@ def get_fee_structure(source_name, target_doc=None):
 		"Fee Structure",
 		source_name,
 		{
-			"Fee Structure": {"doctype": "Fee Schedule"},
+			"Fee Structure": {"doctype": "Fee Schedule", "field_no_map": ["naming_series"]},
 			"Fee Component": {
 				"doctype": "Fee Component",
 				"field_map": {
