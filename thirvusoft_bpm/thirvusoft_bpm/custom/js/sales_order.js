@@ -23,9 +23,13 @@
 			if (!is_full_year(frm)) return;
 			if (frm.doc.docstatus === 1 && !frm.doc.custom_paid_on && frm.doc.status !== "Closed") {
 				frm.set_intro(
-					__(
-						"Full Year offer: the family pays the net payable in full, or takes Installment I. The money is an advance for Installment I, II and III."
-					),
+					frm.doc.custom_allow_after_installment
+						? __(
+								"Full Year offer, also after Installment I (exception): the family pays the net payable in full. The money is an advance for the installments that are left."
+						  )
+						: __(
+								"Full Year offer: the family pays the net payable in full, or takes Installment I. The money is an advance for Installment I, II and III."
+						  ),
 					"blue"
 				);
 			}

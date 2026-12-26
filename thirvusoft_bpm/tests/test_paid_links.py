@@ -317,6 +317,18 @@ class TestExceptionAfterInstallment(PaidTestCase):
 		full_year.close_orders()
 		self.assertIsNone(full_year.get_refusal(link.name))
 
+	def test_nothing_left_to_pay(self):
+		"""Send Anyway must not mail an offer over a negative amount."""
+		order, link = self.pay_first()
+		frappe.db.set_value("Payment Request", link.name, "docstatus", 2)
+		self.receive(ASKED - 1000)
+		(run,) = actions.make_runs([order.name], "Sales Order")
+		row = frappe.db.get_value(ROW, {"bill_run": run}, ["name", "status", "reason"], as_dict=True)
+		self.assertEqual(row.status, "Left Out")
+		self.assertIn("nothing is left", row.reason)
+		self.assertRaises(frappe.ValidationError, actions.send_anyway, [row.name])
+		self.assertFalse(self.order_value(order, EXCEPTION))
+
 	def test_bill_run_takes_the_exception(self):
 		order, _link = self.pay_first()
 		frappe.db.set_value("Payment Request", _link.name, "docstatus", 2)

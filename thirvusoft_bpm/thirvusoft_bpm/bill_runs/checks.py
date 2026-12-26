@@ -262,8 +262,9 @@ def load_orders(names, company):
 	for order in orders:
 		order.is_order = True
 		order.net = order.owed = amounts[order.name].net
-		exception = full_year.is_allowed_after_installment(order)
-		order.installment_paid = amounts[order.name].installment_paid and not exception
+		installment_paid = amounts[order.name].installment_paid
+		order.nothing_left = installment_paid and order.net <= 0
+		order.installment_paid = installment_paid and not full_year.is_allowed_after_installment(order)
 	return {order.name: order for order in orders}
 
 
@@ -335,6 +336,8 @@ def get_reason_to_leave_out(bill):
 			return _("The Full Year is paid.")
 		if bill.status == "Closed":
 			return _("The order is closed.")
+		if bill.nothing_left:
+			return _("Installment I is paid, and nothing is left to pay for the Full Year.")
 	elif bill.docstatus == 2:
 		return _("The invoice is cancelled.")
 	elif bill.is_return:
