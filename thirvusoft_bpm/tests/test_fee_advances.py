@@ -152,6 +152,38 @@ class TestFeeAdvances(FeeTestCase):
 		self.assertEqual((draft.total_advance, len(draft.advances)), (0, 0))
 		self.assertEqual(draft.custom_net_payable, TERM)
 
+	def lock_accounts(self, days_ago):
+		"""ERPNext v15 has the date in Accounts Settings, v16 in the Company."""
+		day = add_days(nowdate(), -days_ago)
+		if frappe.get_meta("Accounts Settings").has_field("acc_frozen_upto"):
+			frappe.db.set_single_value("Accounts Settings", "acc_frozen_upto", day)
+			self.addCleanup(frappe.db.set_single_value, "Accounts Settings", "acc_frozen_upto", None)
+			return True
+		self.set_company(accounts_frozen_till_date=day)
+		return False
+
+	def test_receipt_used_before_the_lock_date_does_not_stop_the_bill(self):
+		"""ERPNext v15: "You are not authorized to add or update entries before ..." on submit."""
+		receipt = self.receive(TERM + 100, days_ago=20)
+		self.make_draft(schedule=self.make_schedule(posting_date=add_days(nowdate(), -20))).submit()
+		self.assertEqual(frappe.db.get_value("Payment Entry", receipt.name, "unallocated_amount"), 100)
+		self.receive(50)
+		only_adds = not self.lock_accounts(days_ago=10)
+
+		bill = self.make_draft(schedule=self.make_schedule(installment="Installment II"))
+		self.assertEqual(flt(bill.total_advance), 150 if only_adds else 50)
+		bill.submit()
+		self.assertEqual(bill.docstatus, 1)
+		self.assertEqual(self.get_balance(self.advances), 0 if only_adds else -100)
+
+	def test_receipt_that_was_never_used_counts_after_the_lock_date(self):
+		self.receive(400, days_ago=20)
+		self.lock_accounts(days_ago=10)
+		bill = self.make_draft()
+		self.assertEqual(flt(bill.total_advance), 400)
+		bill.submit()
+		self.assertEqual(self.get_balance(self.advances), 0)
+
 	def test_later_receipt_counts_when_the_draft_is_saved_or_submitted(self):
 		self.receive(100)
 		invoice = self.make_draft()

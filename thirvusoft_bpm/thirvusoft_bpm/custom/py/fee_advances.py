@@ -16,7 +16,7 @@ from erpnext.controllers.accounts_controller import (
 )
 from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import cint, flt, get_link_to_form
+from frappe.utils import cint, flt, get_link_to_form, getdate
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import FULL_YEAR, TERM_INSTALLMENTS
 
@@ -208,7 +208,66 @@ def get_advance_entries(doc, accounts):
 		orders,
 		unallocated,
 	)
+	payments = leave_out_locked_receipts(payments)
 	return [entry for entry in [*payments, *journals] if flt(entry.amount) > 0]
+
+
+def leave_out_locked_receipts(payments):
+	"""Without the receipts that ERPNext v15 cannot match with a new bill, because of the lock date of the
+	accounts ("Accounts Frozen Till Date").
+
+	To add a match, v15 takes back the earlier ones of the receipt and books them again. If they are before the
+	lock date it refuses, and then the whole bill could not be submitted, for whatever small rest. The money stays
+	on the advance account; the Bill Run holds the bill if it asks for more than the family owes.
+	"""
+	lock_date = get_lock_date()
+	names = {payment.reference_name for payment in payments}
+	if not lock_date or not names:
+		return payments
+	matched = {}
+	for row in frappe.get_all(
+		"Payment Entry Reference",
+		filters={
+			"parent": ["in", list(names)],
+			"reference_doctype": ["in", ["Sales Invoice", "Journal Entry", "Payment Entry"]],
+		},
+		fields=["parent", "reconcile_effect_on", "reference_doctype", "reference_name"],
+		order_by="parent, idx",
+	):
+		matched.setdefault(row.parent, row)  # ERPNext looks at the date of the first one
+
+	received = dict(
+		frappe.get_all("Payment Entry", {"name": ["in", list(names)]}, ["name", "posting_date"], as_list=True)
+	)
+
+	def is_locked(payment):
+		posting_date = received[payment.reference_name]
+		if payment.reference_row:  # money on a Full Year order: the whole receipt is booked again
+			return getdate(posting_date) <= lock_date
+		if row := matched.get(payment.reference_name):
+			day = row.reconcile_effect_on or max(
+				getdate(posting_date),
+				getdate(frappe.db.get_value(row.reference_doctype, row.reference_name, "posting_date")),
+			)
+			return getdate(day) <= lock_date
+		return False
+
+	locked = {payment.reference_name for payment in payments if is_locked(payment)}
+	return [payment for payment in payments if payment.reference_name not in locked]
+
+
+def get_lock_date():
+	"""The day until which this user cannot change bookings, as ERPNext v15 checks it. v16 has the date in the
+	Company and only adds the new match, so nothing has to be left out there."""
+	if not frappe.get_meta("Accounts Settings").has_field("acc_frozen_upto"):
+		return None
+	lock_date, role = (
+		frappe.db.get_single_value("Accounts Settings", field)
+		for field in ("acc_frozen_upto", "frozen_accounts_modifier")
+	)
+	if not lock_date or (role in frappe.get_roles() and frappe.session.user != "Administrator"):
+		return None
+	return getdate(lock_date)
 
 
 def get_full_year_orders(doc):
