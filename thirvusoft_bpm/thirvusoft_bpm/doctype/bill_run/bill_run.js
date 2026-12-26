@@ -86,7 +86,7 @@ frappe.ui.form.on("Bill Run", {
 
 	find_invoices(frm) {
 		frm.events.run(frm, "find_invoices").then((added) =>
-			frappe.show_alert({ message: __("{0} invoices added", [added]), indicator: "green" })
+			frappe.show_alert({ message: __("{0} bills added", [added]), indicator: "green" })
 		);
 	},
 
@@ -109,14 +109,14 @@ frappe.ui.form.on("Bill Run", {
 	confirm_send(frm, amount) {
 		const { doc } = frm;
 		const lines = [
-			__("{0} invoices, {1} in total.", [
+			__("{0} bills, {1} in total.", [
 				doc.ready,
 				format_currency(amount, frappe.get_doc(":Company", doc.company)?.default_currency),
 			]),
 			doc.add_gateway_charge
 				? __("The gateway charge is added.")
 				: __("Without gateway charge."),
-			doc.held ? __("{0} invoices are held and stay behind.", [doc.held]) : "",
+			doc.held ? __("{0} bills are held and stay behind.", [doc.held]) : "",
 			__("The mails go to the parents. This cannot be taken back."),
 		];
 		frappe.confirm(lines.filter(Boolean).join("<br>"), () => frm.events.run(frm, "send"));
