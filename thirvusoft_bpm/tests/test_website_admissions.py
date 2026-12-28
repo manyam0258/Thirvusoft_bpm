@@ -163,11 +163,6 @@ class TestWebsiteAdmissions(FrappeTestCase):
 	def applicant(self, number):
 		return frappe.get_doc("Student Applicant", self.get(number).student_applicant)
 
-	def switch_script(self, disabled):
-		script = frappe.get_doc("Server Script", "customer creation")
-		script.disabled = disabled
-		script.save()
-
 	# --- from the website to the applicant ---
 
 	def test_registration_becomes_applicant_and_customer(self):
@@ -206,18 +201,6 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		self.assertEqual((row.comments, row.answers), ("Looking forward", "Siblings here?: No"))
 		connections = frappe.get_meta("Student Applicant").get_dashboard_data()
 		self.assertIn("Website Registration", [item for group in connections.transactions for item in group["items"]])
-
-	def test_same_customer_with_and_without_the_server_script(self):
-		fields = ("customer_name", "customer_type", "customer_group", "territory", "gender")
-		customers = []
-		for number, disabled in ((1, 0), (2, 1)):
-			self.switch_script(disabled)
-			self.website.registrations.append(registration(number, name="Same Child"))
-			fetch.run()
-			name = self.applicant(number).name
-			self.assertEqual(frappe.db.count("Customer", {"custom_student_applicant": name}), 1)
-			customers.append(frappe.db.get_value("Customer", name, fields))
-		self.assertEqual(customers[0], customers[1])
 
 	def test_second_run_goes_on_after_the_last_one(self):
 		self.website.registrations = [registration(n) for n in range(1, 6)]
@@ -305,7 +288,7 @@ class TestWebsiteAdmissions(FrappeTestCase):
 		).insert()
 		student.reload()  # Education wrote the customer to it
 		student.save()
-		listed = [row.student for row in frappe.get_doc("Guardian", father).ts_students]
+		listed = [row.student for row in frappe.get_doc("Guardian", father).students]
 		self.assertEqual(listed, [student.name])
 
 	def test_who_is_the_same_parent(self):

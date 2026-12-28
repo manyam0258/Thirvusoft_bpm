@@ -14,14 +14,31 @@ from erpnext.accounts.doctype.payment_request.payment_request import (
 #from erpnext.accounts.party import get_party_account, get_party_bank_account as party_bank_account
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py import full_year
+
+
+def is_for_full_year_order(request):
+    return request.reference_doctype == "Sales Order" and bool(
+        request.reference_name
+        and frappe.db.get_value("Sales Order", request.reference_name, "custom_installment_type")
+        == full_year.FULL_YEAR
+    )
+
+
 # --- Custom class ---
 class CustomPaymentRequest(PaymentRequest):
+    def validate_payment_request_amount(self, *args):  # ERPNext v16 passes the document
+        if not is_for_full_year_order(self):  # there, previous dues come on top of the order
+            super().validate_payment_request_amount(*args)
+
     def validate(self):
         # keep base validations
         super().validate()
 
-        # for Sales Invoice reference only when new
-        if self.reference_doctype == "Sales Invoice" and self.reference_name and self.is_new():
+        # for Sales Invoice (and the Full Year order, BILL-22) reference only when new
+        if self.is_new() and (
+            (self.reference_doctype == "Sales Invoice" and self.reference_name) or is_for_full_year_order(self)
+        ):
             # Prefer to call ERPNext's updated setter if present
             try:
                 # In v15 some logic moved — calling parent's missing-values helper to be safe
@@ -48,8 +65,10 @@ class CustomPaymentRequest(PaymentRequest):
                 "doc": frappe.get_doc(self.reference_doctype, self.reference_name),
                 "payment_url": self.payment_url,
                 'student_balance': getattr(self, "student_balance", None),
-                'virtual_account': frappe.get_value(self.reference_doctype, self.reference_name, 'virtual_account') or "--"
             }
+            if is_for_full_year_order(self):
+                full_year.prepare_for_mail(context["doc"])
+            context["virtual_account"] = context["doc"].get("virtual_account") or "--"
         else:
             context = {
                 "doc": frappe.get_doc(self.reference_doctype, self.reference_name),
@@ -71,8 +90,8 @@ class CustomPaymentRequest(PaymentRequest):
 
         if self.reference_doctype == "Fees":
             company = frappe.db.get_value("Fees", self.reference_name, "company")
-        elif self.reference_doctype == "Sales Invoice":
-            company = frappe.db.get_value("Sales Invoice", self.reference_name, "company")
+        elif self.reference_doctype in ("Sales Invoice", "Sales Order"):
+            company = frappe.db.get_value(self.reference_doctype, self.reference_name, "company")
 
         if not company:
             frappe.throw("Company not found for Payment Request")
@@ -146,7 +165,6 @@ class CustomPaymentRequest(PaymentRequest):
         # --------------------------
         try:
             frappe.sendmail(**email_args)
-            self.db_set("email_sent", 1)
 
         except Exception as e:
             frappe.log_error(
@@ -185,7 +203,8 @@ class CustomPaymentRequest(PaymentRequest):
         self.company = reference_company
         self.payment_gateway_account = payment_gateway_account
         self.payment_account = payment_account
-        self.message = message or ""
+        if not self.flags.keep_message:  # a Bill Run brings its own text
+            self.message = message or ""
         # Note: in v15 you don't need to call set_payment_gateway_details (deprecated)
 
 
@@ -260,32 +279,45 @@ def get_advance_entries(doc,event):
         gl_entry = frappe.get_all('GL Entry',{'debit':['>',0],'is_cancelled':0,'credit':0,'party_type':doc.party_type,'party':doc.party,'against_voucher':doc.reference_name,'voucher_no':['!=',doc.reference_name]},['account','debit'])
         doc.advance_payments = []
         doc.total_advance_payment = 0
-        invoice.advance_payments = []
+        # Only the old Fees have this table: without the check such an invoice could never get a request (BILL-28).
+        has_table = invoice.meta.has_field('advance_payments')
+        if has_table:
+            invoice.advance_payments = []
         invoice.total_advance_payment = 0
         for entry in gl_entry:
             doc.append('advance_payments',{
                 'account':entry['account'],
                 'amount':entry['debit']
             })
-            invoice.append('advance_payments',{
-                'account':entry['account'],
-                'amount':entry['debit']
-            })
+            if has_table:
+                invoice.append('advance_payments',{
+                    'account':entry['account'],
+                    'amount':entry['debit']
+                })
             doc.total_advance_payment += entry['debit']
             invoice.total_advance_payment += entry['debit']
         invoice.save()
         invoice_doc = invoice
 
     
-    if doc.reference_doctype  in  ["Sales Invoice","Fees"]:
+    for_order = is_for_full_year_order(doc)
+    if for_order:
+        invoice_doc = frappe._dict(company=doc.company)
+    if doc.reference_doctype  in  ["Sales Invoice","Fees"] or for_order:
+        # A Bill Run decides itself whether the gateway charge is added, else the Company does.
+        add_charge = doc.flags.gateway_charge
+        if add_charge is None and not for_order:  # Full Year links carry no charge
+            add_charge = frappe.db.get_value('Company',invoice_doc.company,'charges_applicable')
         #1.5 discount percentage
-        if doc.grand_total > 0 and frappe.db.get_value('Company',invoice_doc.company,'charges_applicable') and not doc.without_charges:
+        if doc.grand_total > 0 and add_charge and not doc.without_charges:
             doc.without_charges = doc.grand_total
             doc.grand_total =  ( doc.without_charges * (frappe.db.get_value('Company',invoice_doc.company,'razorpay_charges')/100)) + doc.without_charges
-        elif doc.grand_total > 0 and not frappe.db.get_value('Company',invoice_doc.company,'charges_applicable') and doc.without_charges:
+        elif doc.grand_total > 0 and not add_charge and doc.without_charges:
             doc.grand_total =  doc.without_charges
         #Non Payment Message
-        if doc.grand_total <= 0 and doc.payment_gateway_account:
+        if doc.flags.keep_message:
+            pass
+        elif doc.grand_total <= 0 and doc.payment_gateway_account:
             doc.message = frappe.db.get_value('Payment Gateway Account',doc.payment_gateway_account,'non_payment_message')
         elif doc.bulk_transaction:
             doc.message = frappe.db.get_value('Payment Gateway Account',doc.payment_gateway_account,'default_message_for_bulk_payment_remainder')
@@ -489,14 +521,53 @@ def make_payment_request_for(**args):
     """Create a Payment Request using the reference company's gateway account
     and its net payable amount. Not whitelisted: callers must have already
     checked permissions (HTTP wrapper above, or a permission-checked bulk job)."""
+    args = frappe._dict(args or {})
+    if args.dt == "Sales Order":
+        order = frappe.get_doc(args.dt, args.dn)
+        if full_year.is_full_year_order(order):
+            full_year.stop_after_installment(order)
+            full_year.update_amounts(order)
+    pr = build_payment_request(args)
+    if args.get("mute_email") or args.get("order_type") == "Shopping Cart":
+        pr.flags.mute_email = True
+
+    pr.insert(ignore_permissions=True)
+    if args.get("submit_doc"):
+        pr.submit()
+
+    if args.get("order_type") == "Shopping Cart":
+        frappe.db.commit()
+        frappe.local.response["type"] = "redirect"
+        frappe.local.response["location"] = pr.get_payment_url()
+
+    return pr if args.get("return_doc") else pr.as_dict()
+
+
+def get_fee_print_format(bill):
+    """Name of the format that fits the bill: Full Year or installment, with or without a concession. None for
+    other bills. The Bill Run and a single request use the same one."""
+    if full_year.is_full_year_order(bill):
+        return full_year.get_print_format(bill)
+    installment_type = (bill.get("custom_installment_type") or "").strip()
+    if bill.doctype != "Sales Invoice" or not installment_type:
+        return None
+    concession = frappe.db.exists("Discount", {"customer": bill.customer})
+    if installment_type == full_year.FULL_YEAR:
+        return "DISC-FEE-PD-FY" if concession else "FY-FEE-PD"
+    return "TM-FEE-DISC-PD" if concession else "TermFee"
+
+
+def build_payment_request(args):
+    """The new Payment Request of `make_payment_request_for`, not saved yet."""
     from frappe.utils import flt
     from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import get_accounting_dimensions
     from erpnext.accounts.doctype.payment_request.payment_request import get_party_bank_account
     from erpnext.accounts.doctype.payment_request.payment_request import get_dummy_message
 
-    args = frappe._dict(args or {})
+    args = frappe._dict(args)
     ref_doc = frappe.get_doc(args.dt, args.dn)
     args.company = ref_doc.company
+    for_order = full_year.is_full_year_order(ref_doc)
 
     # Get payment gateway account
     gateway_account_doc = frappe.get_all(
@@ -551,6 +622,10 @@ def make_payment_request_for(**args):
     )
 
     recipient = ref_doc.get("student_email") or ref_doc.get("email_id") or ref_doc.owner
+    if for_order:
+        full_year.prepare_for_mail(ref_doc)
+        payment_amount = flt(args.get("amount")) or flt(ref_doc.custom_net_payable)
+        recipient = full_year.get_parent_addresses(ref_doc)
 
     pr.update({
         "payment_gateway_account": gateway_account.name,
@@ -576,22 +651,11 @@ def make_payment_request_for(**args):
 
     for dim in get_accounting_dimensions():
         pr.update({dim: ref_doc.get(dim)})
+    # The default of the site is a format for invoices. ERPNext v16 refuses a format of another document, and one
+    # that the site does not have. The Bill Run sets the format itself and stops there.
+    choices = [name for name in (get_fee_print_format(ref_doc), pr.print_format) if name]
+    usable = frappe.get_all("Print Format", {"name": ["in", choices], "doc_type": args.dt}, pluck="name")
+    # Empty and not None: with None the insert takes the default again.
+    pr.print_format = next((name for name in choices if name in usable), "")
 
-    if args.get("mute_email") or args.get("order_type") == "Shopping Cart":
-        pr.flags.mute_email = True
-
-    pr.insert(ignore_permissions=True)
-    if args.get("submit_doc"):
-        pr.submit()
-
-    if args.get("order_type") == "Shopping Cart":
-        frappe.db.commit()
-        frappe.local.response["type"] = "redirect"
-        frappe.local.response["location"] = pr.get_payment_url()
-
-    return pr if args.get("return_doc") else pr.as_dict()
-
-
-
-
-    
+    return pr

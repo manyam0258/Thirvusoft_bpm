@@ -6,6 +6,9 @@ from frappe import _
 
 from thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run import INSTALLMENT_TYPES
 
+# The schedule has its own number series. v16 no longer looks at "No Copy" of the target field.
+FIELDS_NOT_COPIED = ["naming_series"]
+
 @frappe.whitelist()
 def make_fee_schedule(source_name, dialog_values, per_component_amount, total_amount, target_doc=None):
     dialog_values = json.loads(dialog_values)
@@ -26,7 +29,7 @@ def make_fee_schedule(source_name, dialog_values, per_component_amount, total_am
             "Fee Structure",
             source_name,
             {
-                "Fee Structure": {"doctype": "Fee Schedule"},
+                "Fee Structure": {"doctype": "Fee Schedule", "field_no_map": FIELDS_NOT_COPIED},
                 "Fee Component": {
                     "doctype": "Fee Component",
                     "field_map": {
@@ -87,6 +90,7 @@ def make_term_wise_fee_schedule(source_name, target_doc=None):
         {
             "Fee Structure": {
                 "doctype": "Fee Schedule",
+                "field_no_map": FIELDS_NOT_COPIED,
                 "validation": {"docstatus": ["=", 1]},
             },
             "Fee Component": {"doctype": "Fee Component"},

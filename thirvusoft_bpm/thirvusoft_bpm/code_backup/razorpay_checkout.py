@@ -30,7 +30,7 @@ def gets_context(context):
 		details = json.loads(doc.data)
 		if(details['reference_doctype']=="Payment Request"):
 			pay_doc = frappe.db.get_value('Payment Request',details['reference_docname'],'reference_doctype')
-			if pay_doc in ["Sales Invoice", "Fees"]:
+			if pay_doc in ["Sales Invoice", "Fees", "Sales Order"]:
 				fee_doc = frappe.db.get_value('Payment Request',details['reference_docname'],'reference_name')
 				company = frappe.db.get_value(pay_doc,fee_doc,'company')
 		if company:

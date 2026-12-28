@@ -13,7 +13,7 @@ frappe.ui.form.on('Transfer Certificate Request', {
             frm.doc.seat_retained &&
             frm.doc.custom_seat_retain_upto
         ) {
-            frappe.msgprint(`Seat will be retained until <b>${frappe.format_date(frm.doc.custom_seat_retain_upto)}</b>`);
+            frappe.msgprint(`Seat will be retained until <b>${frappe.datetime.str_to_user(frm.doc.custom_seat_retain_upto)}</b>`);
         }
     }
 });

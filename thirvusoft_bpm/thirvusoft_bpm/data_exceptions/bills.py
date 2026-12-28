@@ -46,6 +46,33 @@ def get_student_invoices(year):
 	]
 
 
+def get_full_year_orders(year, docstatus=(0, 1)):
+	"""Full Year Sales Orders of the year (BILL-22), oldest first, with the names an invoice has."""
+	order, schedule = frappe.qb.DocType("Sales Order"), frappe.qb.DocType("Fee Schedule")
+	orders = (
+		frappe.qb.from_(order)
+		.join(schedule)
+		.on(schedule.name == order.fee_schedule)
+		.select(
+			order.name,
+			order.student,
+			order.company,
+			order.docstatus,
+			order.creation,
+			order.transaction_date.as_("posting_date"),
+			order.custom_installment_type,
+			order.grand_total,
+		)
+		.where(order.docstatus.isin(docstatus))
+		.where(order.custom_installment_type == FULL_YEAR)
+		.where(schedule.academic_year == year)
+		.orderby(order.transaction_date, order.creation, order.name)
+	).run(as_dict=True)
+	for found in orders:
+		found.doctype = "Sales Order"
+	return orders
+
+
 def get_cancelled_by_credit_note(names):
 	"""The invoices of `names` that submitted credit notes take back (at least 99%). A smaller credit note
 	is a correction."""

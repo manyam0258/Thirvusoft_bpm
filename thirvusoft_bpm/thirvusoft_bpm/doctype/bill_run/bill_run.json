@@ -1,0 +1,277 @@
+{
+ "actions": [],
+ "autoname": "BILL-RUN-.YYYY.-.####",
+ "creation": "2026-12-25 09:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "installment_type",
+  "column_break_1",
+  "status",
+  "sent_by",
+  "started_on",
+  "sending",
+  "request_section",
+  "expiry_date",
+  "add_gateway_charge",
+  "column_break_2",
+  "email_template",
+  "no_payment_template",
+  "invoices_section",
+  "from_date",
+  "column_break_3",
+  "to_date",
+  "result_section",
+  "total",
+  "amount",
+  "ready",
+  "held",
+  "column_break_4",
+  "queued",
+  "sent",
+  "failed",
+  "left_out",
+  "open_points_section",
+  "open_points"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "description": "Full Year and each installment are separate runs. Empty for other fees.",
+   "fieldname": "installment_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Installment Type",
+   "options": "\nInstallment I\nInstallment II\nInstallment III\nFull Year",
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Status",
+   "no_copy": 1,
+   "options": "Draft\nSending\nNeeds Attention\nCompleted",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_on",
+   "fieldtype": "Datetime",
+   "label": "Started On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sending",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Sending",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "request_section",
+   "fieldtype": "Section Break",
+   "label": "Payment Requests"
+  },
+  {
+   "description": "Empty: the due date of each invoice.",
+   "fieldname": "expiry_date",
+   "fieldtype": "Date",
+   "label": "Link Valid Until"
+  },
+  {
+   "description": "Adds the percentage set in the Company to each amount.",
+   "fieldname": "add_gateway_charge",
+   "fieldtype": "Check",
+   "label": "Add Gateway Charge"
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Empty: the message in the Payment Gateway Account.",
+   "fieldname": "email_template",
+   "fieldtype": "Link",
+   "label": "Message",
+   "options": "Email Template"
+  },
+  {
+   "description": "Empty: the non payment message in the Payment Gateway Account.",
+   "fieldname": "no_payment_template",
+   "fieldtype": "Link",
+   "label": "Message if Nothing Is to Be Paid",
+   "options": "Email Template"
+  },
+  {
+   "fieldname": "invoices_section",
+   "fieldtype": "Section Break",
+   "label": "Find Invoices"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "Posted From"
+  },
+  {
+   "fieldname": "column_break_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "Posted Until"
+  },
+  {
+   "fieldname": "result_section",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "fieldname": "total",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Invoices",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount Requested",
+   "no_copy": 1,
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ready",
+   "fieldtype": "Int",
+   "label": "Ready",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "held",
+   "fieldtype": "Int",
+   "label": "Held",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "queued",
+   "fieldtype": "Int",
+   "label": "In the Mail Queue",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Sent",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "failed",
+   "fieldtype": "Int",
+   "label": "Failed",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "left_out",
+   "fieldtype": "Int",
+   "label": "Left Out",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "open_points_section",
+   "fieldtype": "Section Break",
+   "label": "Held or Failed"
+  },
+  {
+   "fieldname": "open_points",
+   "fieldtype": "HTML",
+   "label": "Held or Failed"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [
+  {
+   "link_doctype": "Bill Run Invoice",
+   "link_fieldname": "bill_run"
+  }
+ ],
+ "modified": "2026-12-25 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Thirvusoft Bpm",
+ "name": "Bill Run",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "delete": 1,
+   "role": "System Manager"
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "delete": 1,
+   "role": "Accounts Manager"
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "role": "Accounts User"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

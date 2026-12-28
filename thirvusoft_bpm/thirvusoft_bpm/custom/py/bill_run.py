@@ -6,7 +6,7 @@ invoice it creates, so staff no longer bulk-edit the draft invoices.
 - Fee Schedule: Installment Type (per row of the Create Fee Schedule dialog, required before submit for
   installment structures), Full Year discount from the Company.
 - Sales Invoice made from a Fee Schedule: Debit To from the schedule's receivable account; for Full Year,
-  the additional discount and its account.
+  the additional discount and its account; for Installment I to III, Allocate Advances (BILL-29).
 
 Cost center is not set here: the client sets it on the Fee Structure (user, 2026-12-21), and Education
 carries it to the schedule (fetch_from, re-fetched on every draft save) and to the invoice header.
@@ -162,6 +162,9 @@ def sales_invoice_before_validate(doc, method=None):
 
 	if schedule.custom_installment_type and not doc.get("custom_installment_type"):
 		doc.custom_installment_type = schedule.custom_installment_type
+
+	if doc.get("custom_installment_type") in TERM_INSTALLMENTS:
+		doc.allocate_advances_automatically = 1  # filled by fee_advances (BILL-29)
 
 	if schedule.custom_installment_type == FULL_YEAR and flt(schedule.custom_full_year_discount):
 		doc.apply_discount_on = "Grand Total"
