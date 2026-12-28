@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import frappe
 from education.education.test_utils import create_fee_category, create_program, create_student
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 from frappe.utils import add_days, flt, getdate, nowdate
 
 from thirvusoft_bpm.tests.utils import ensure_production_only_fields

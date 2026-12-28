@@ -1,7 +1,7 @@
 """CLN-01, CLN-02: unused doctypes and the reports on the old Fees are gone; Education's guardian list still works."""
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 
 from thirvusoft_bpm.patches.v15_1 import remove_fees_receivable_report as fees_patch
 from thirvusoft_bpm.patches.v15_1 import remove_unused_doctypes_and_report as patch

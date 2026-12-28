@@ -4,7 +4,7 @@ import re
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import IntegrationTestCase as FrappeTestCase
 
 from thirvusoft_bpm.patches.v15_1.fee_formats_without_print_designer import execute
 from thirvusoft_bpm.thirvusoft_bpm import fee_print_formats
