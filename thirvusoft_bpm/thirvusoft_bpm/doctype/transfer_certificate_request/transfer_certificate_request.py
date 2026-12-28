@@ -124,10 +124,84 @@
 # 0.00
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
+from frappe.query_builder.functions import Sum
+from frappe.utils import add_years, cint, flt, getdate, now_datetime
+
+# Amount on the request, its account on the Company, and whether the account must be there (CLN-04)
+DUES = (
+    ("fees", "custom_fees_account", True),
+    ("caution_deposit", "custom_caution_deposit_account", True),
+    ("advance_annual_fees", "custom_advance_annual_fees_account", True),
+    ("excess_fees_paid", "custom_excess_fees_paid_account", True),
+    ("others", "custom_other_account", False),
+)
 
 class TransferCertificateRequest(Document):
     def before_save(self):
+        self.set_student_details()
+        self.set_dues()
+        self.set_seat_retained_until()
+
+    def after_insert(self):
+        """CLN-04, before a Server Script."""
+        log = frappe.new_doc("TCR Log")
+        log.update({"transfer_certificate_request": self.name, "student": self.admission_no})
+        log.append("tcr_activity", {
+            "activity_date": now_datetime(),
+            "activity_type": "TCR Request Created",
+            "performed_by": frappe.session.user,
+            "comment": f"TCR Request created by {frappe.session.user}",
+        })
+        log.insert(ignore_permissions=True)
+
+    def set_dues(self):
+        """Dues and refunds from the General Ledger (CLN-04, before a Server Script). An amount that is
+        there already stays: staff may have corrected it."""
+        if not self.institute:
+            frappe.throw(_("Student is missing Institute (Company) information."))
+        if not self.admission_no:
+            frappe.throw(_("Student is missing Admission Number."))
+        company = frappe.get_cached_doc("Company", self.institute)
+        if not company.custom_tcr_accounts:
+            return
+        for field, account_field, required in DUES:
+            account = company.get(account_field)
+            if not account and required:
+                frappe.throw(_("Account not set in Company for '{0}'.").format(_(self.meta.get_label(field))))
+            if account and not self.get(field):
+                self.set(field, self.get_balance(account))
+        self.net_total = flt(sum(flt(self.get(field)) for field, *_rest in DUES), 2)
+
+    def get_balance(self, account):
+        entry = frappe.qb.DocType("GL Entry")
+        (balance,) = (
+            frappe.qb.from_(entry)
+            .select(Sum(entry.debit - entry.credit))
+            .where(entry.party_type == "Customer")
+            .where(entry.party == self.admission_no)
+            .where(entry.account == account)
+            .where(entry.company == self.institute)
+        ).run()[0]
+        return flt(balance, 2)
+
+    def set_seat_retained_until(self):
+        """CLN-04, before a Server Script."""
+        until = None
+        if self.seat_retained and self.expected_date_of_leaving:
+            years = cint(frappe.get_cached_value("Company", self.institute, "custom_seat_retaining_policy"))
+            if years:
+                until = getdate(add_years(self.expected_date_of_leaving, years))
+            else:
+                frappe.msgprint(_("Seat retaining policy is not set in the Company master."))
+        if until and until != (self.custom_seat_retain_upto and getdate(self.custom_seat_retain_upto)):
+            frappe.msgprint(
+                _("Seat will be retained until {0}").format(frappe.format(until, {"fieldtype": "Date"}))
+            )
+        self.custom_seat_retain_upto = until
+
+    def set_student_details(self):
         if not self.admission_no:
             return
 

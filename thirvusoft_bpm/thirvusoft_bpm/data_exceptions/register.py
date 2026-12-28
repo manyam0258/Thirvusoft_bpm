@@ -1,13 +1,12 @@
 """The only writer of "Data Exception" rows: brings them in step with the checks, takes the staff actions
 (accept, reopen, check again) and decides who sees which rows."""
 
-from contextlib import contextmanager
-
 import frappe
 from frappe import _
 from frappe.utils import cstr, flt, format_datetime, getdate, now_datetime, sanitize_html
 from frappe.utils.synchronization import LockTimeoutError, filelock
 
+from thirvusoft_bpm.thirvusoft_bpm.custom.py.transactions import own_transaction
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions import registry
 from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.setup import sync_checks
 
@@ -28,24 +27,6 @@ NOT_ACCEPTED = {"accepted_reason": None, "accepted_by": None, "accepted_on": Non
 
 
 # ------------------------------------------------------------------ running the checks
-
-
-@contextmanager
-def own_transaction():
-	"""What happens inside is committed as a whole or not at all, and reads the database as it is now (the
-	commit on entry ends the older read snapshot). The one place that knows that tests must neither commit
-	nor roll everything back: they get a savepoint."""
-	if frappe.flags.in_test:
-		frappe.db.savepoint("data_exception_check")
-	else:
-		frappe.db.commit()
-	try:
-		yield
-	except Exception:
-		frappe.db.rollback(save_point="data_exception_check" if frappe.flags.in_test else None)
-		raise
-	if not frappe.flags.in_test:
-		frappe.db.commit()
 
 
 def run_check(code):

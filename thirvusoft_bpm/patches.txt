@@ -7,3 +7,5 @@ thirvusoft_bpm.patches.v15_1.program_enrollment_transport_tab
 thirvusoft_bpm.patches.v15_1.fee_formats_without_print_designer
 thirvusoft_bpm.patches.v15_1.remove_unused_doctypes_and_report
 thirvusoft_bpm.patches.v15_1.remove_fees_receivable_report
+thirvusoft_bpm.patches.v15_1.full_year_order #2026-12-26
+thirvusoft_bpm.patches.v15_1.remove_desk_scripts
