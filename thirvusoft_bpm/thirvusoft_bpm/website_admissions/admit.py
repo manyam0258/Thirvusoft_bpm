@@ -12,7 +12,6 @@ from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder.functions import Max
 from frappe.utils import cint
 
-from thirvusoft_bpm.thirvusoft_bpm.custom.py.guardian import update_student_table
 from thirvusoft_bpm.thirvusoft_bpm.website_admissions.applicant import ensure_customer
 from thirvusoft_bpm.thirvusoft_bpm.website_admissions.utils import fill_number
 
@@ -226,6 +225,4 @@ def create_student(applicant, line, admission, customer, values):
 	# Enabled: a site can have it off by default for new students, and billing skips those.
 	student.update({"admission": admission.name, "customer": customer, "enabled": 1})
 	student.insert(set_name=admission.name)
-	for row in student.guardians:  # their list of students; Student's own hook runs before the rows exist
-		update_student_table(row.guardian)
 	return student

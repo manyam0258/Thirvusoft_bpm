@@ -549,7 +549,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 
 		self.assertEqual(len(rows), 1)
 		row = rows[0]
-		self.assertEqual(row.problem, f"2 {FIRST} invoices of about the same amount: {latest}, {first}.")
+		self.assertEqual(row.problem, f"2 {FIRST} bills of about the same amount: {latest}, {first}.")
 		self.assertEqual(
 			(row.reference_doctype, row.reference_name, row.part, row.key),
 			("Sales Invoice", latest, FIRST, f"{student}|{YEAR}|{FIRST}"),
@@ -567,7 +567,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 		self.assertEqual(
 			self.by_reference("B2"),
 			{
-				(run, SECOND): f"2 {SECOND} invoices of about the same amount: {late}, {run}. "
+				(run, SECOND): f"2 {SECOND} bills of about the same amount: {late}, {run}. "
 				f"There is no {FIRST} invoice, so one of them may be {FIRST} with the wrong type."
 			},
 		)
@@ -580,7 +580,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 
 		self.assertEqual(
 			[(row.reference_name, row.amount, row.problem) for row in self.find("B2")],
-			[(second, 950, f"2 {FIRST} invoices of about the same amount: {first}, {second}.")],
+			[(second, 950, f"2 {FIRST} bills of about the same amount: {first}, {second}.")],
 		)
 
 	def test_b2_look_alikes(self):
@@ -622,7 +622,7 @@ class TestBillingAndPaymentChecks(FrappeTestCase):
 					FY,
 					f"{student}|{YEAR}|{FY}",
 					2700,
-					f"2 {FY} invoices of about the same amount: {first}, {second}.",
+					f"2 {FY} bills of about the same amount: {first}, {second}.",
 				)
 			],
 		)

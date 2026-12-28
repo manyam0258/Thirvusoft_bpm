@@ -34,17 +34,20 @@ app_license = "MIT"
 doctype_js = {
 				"Fees" : "thirvusoft_bpm/custom/js/fees.js",
 				"Company" : "thirvusoft_bpm/custom/js/company.js",
-				"Guardian":"thirvusoft_bpm/custom/js/guardian.js",
 				"Payment Entry":"thirvusoft_bpm/custom/js/payment_entry.js",
-				"Sales Invoice": "thirvusoft_bpm/custom/js/sales_invoice.js",
+				"Sales Invoice": ["thirvusoft_bpm/custom/js/set_advance.js", "thirvusoft_bpm/custom/js/sales_invoice.js"],
+				"Sales Order": "thirvusoft_bpm/custom/js/sales_order.js",
+				"Fee Schedule": "thirvusoft_bpm/custom/js/fee_schedule.js",
 				"Fee Structure": "thirvusoft_bpm/custom/js/fee_structure.js",
 				"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment.js",
 				"Student Group": "thirvusoft_bpm/custom/js/student_group.js",
 				"Student Applicant": "thirvusoft_bpm/custom/js/student_applicant.js",
+				"Student": "thirvusoft_bpm/custom/js/student.js",
 			}
 doctype_list_js = {
 	"Fees" : "thirvusoft_bpm/custom/js/fees_list.js",
-	"Sales Invoice":"thirvusoft_bpm/custom/js/sales_invoice_list.js",
+	"Sales Invoice": ["thirvusoft_bpm/custom/js/set_advance.js", "thirvusoft_bpm/custom/js/sales_invoice_list.js"],
+	"Sales Order": "thirvusoft_bpm/custom/js/sales_order_list.js",
 	"Program Enrollment": "thirvusoft_bpm/custom/js/program_enrollment_list.js",
 	"Student Group": "thirvusoft_bpm/custom/js/student_group_list.js",
 	}
@@ -122,6 +125,8 @@ override_doctype_class = {
     "Payment Entry": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.CustomPaymentEntry",
     "Payment Request": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_request.CustomPaymentRequest",
     "Student": "thirvusoft_bpm.thirvusoft_bpm.custom.py.student.CustomStudent",
+    # BILL-29, BILL-31: checks before the invoices of a schedule are made
+    "Fee Schedule": "thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_schedule.CustomFeeSchedule",
 }
 
 # Document Events
@@ -146,14 +151,23 @@ doc_events = {
 
 	},
     "Payment Entry": {
-		"on_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.on_submit",
-		"validate":"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.update_letter_head"
-        
-
+		"before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_before_validate",
+		"validate":"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.update_letter_head",
+		"before_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_before_submit",
+		"on_submit": [
+			"thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.on_submit",
+			"thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_on_submit",
+		],
+		"on_cancel": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.receipt_on_cancel",
+	},
+	"Sales Order": {
+		"before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.before_validate",
+		"validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.validate",
 	},
     "Student": {
 	 	"validate": ["thirvusoft_bpm.thirvusoft_bpm.custom.py.student.validate_wapp_enable" 
-                ]
+                ],
+		"before_save": "thirvusoft_bpm.thirvusoft_bpm.custom.py.student.use_applicant_customer",
 	},
     "Fee Schedule": {
         # BILL-21: installment type, cost center and Full Year discount decided on the schedule
@@ -163,7 +177,12 @@ doc_events = {
     "Sales Invoice": {
         # "after_insert": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.after_insert",
         # BILL-21: Debit To and Full Year discount from the Fee Schedule, before totals are computed
-        "before_validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.sales_invoice_before_validate",
+        # BILL-29: advances of fee bills only from the Company's advance account
+        "before_validate": [
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.stop_billing",
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.bill_run.sales_invoice_before_validate",
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.fee_advances.before_validate",
+        ],
         "validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.validate",
         "on_change": "thirvusoft_bpm.thirvusoft_bpm.custom.py.sales_invoice.update_custom_net_payable"
         
@@ -175,7 +194,11 @@ doc_events = {
     "Transfer Certificate Request": {
         "on_update": "thirvusoft_bpm.thirvusoft_bpm.doctype.transfer_certificate_request.transfer_certificate_request.send_tcr_guardian_mail"
     },
+    "Student Applicant": {
+        "after_insert": "thirvusoft_bpm.thirvusoft_bpm.website_admissions.applicant.after_insert",
+    },
     "Program Enrollment": {
+        "validate": "thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment.stop_retained_seat",
         # ENR-01: a disabled enrollment (student left) takes the student out of the year's groups
         "on_update_after_submit": "thirvusoft_bpm.thirvusoft_bpm.custom.py.program_enrollment.on_update_after_submit",
     },
@@ -253,22 +276,6 @@ user_data_fields = []
 # ]
 #
 
-fixtures = [
-    {
-        "doctype": "Client Script",
-        "filters": [
-            [
-                "name",
-                "=",
-                "student creation"
-            ]
-        ]
-    }
-]
-
-
-
-
 # override_doctype_class = {
 #     "Payment Entry": "thirvusoft_bpm.thirvusoft_bpm.custom.py.payment_entry.CustomPaymentEntry"
 # }
@@ -292,6 +299,12 @@ has_permission = {
 scheduler_events = {
     "cron": {
         "0 6 * * *": ["thirvusoft_bpm.thirvusoft_bpm.data_exceptions.digest.morning_run"],
+        "0 5 * * *": ["thirvusoft_bpm.thirvusoft_bpm.custom.py.full_year.close_orders"],
+        # BILL-28: result of the mails of running Bill Runs
+        "*/5 * * * *": [
+            "thirvusoft_bpm.thirvusoft_bpm.bill_runs.sending.sync",
+            "thirvusoft_bpm.thirvusoft_bpm.custom.py.online_receipts.prepare_receipts",
+        ],
         # ADM-02: does nothing until it is switched on in Website Admission Settings
         "*/15 * * * *": ["thirvusoft_bpm.thirvusoft_bpm.website_admissions.fetch.run"],
     },

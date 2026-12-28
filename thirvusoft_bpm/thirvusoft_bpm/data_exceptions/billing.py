@@ -11,6 +11,7 @@ from thirvusoft_bpm.thirvusoft_bpm.data_exceptions.bills import (
 	FULL_YEAR,
 	TERMS,
 	get_cancelled_by_credit_note,
+	get_full_year_orders,
 	get_student_invoices,
 	get_term_bills,
 	get_term_runs,
@@ -71,6 +72,7 @@ def installment_not_billed(days):
 		runs = get_term_runs(year, enrollments, bills)
 		leaving = get_leaving_students(enrollments)
 		full_year = {invoice.student for invoice in get_full_year_invoices(invoices)}
+		ordered = {order.student for order in get_full_year_orders(year)}
 
 		# Of two enrollments only the latest is checked (E6 reports the double).
 		for enrollment in {e.student: e for e in enrollments}.values():
@@ -85,6 +87,8 @@ def installment_not_billed(days):
 				problem = _("No installment billed this year.")
 				if enrollment.student in full_year:
 					problem += " " + _("There is only a Full Year invoice.")
+				elif enrollment.student in ordered:
+					problem += " " + _("There is only a Full Year order.")
 				company = next(iter(class_runs.values())).company
 				rows.append(not_billed_row(enrollment, year, "none", problem, company, enrollment.joined))
 				continue
@@ -148,7 +152,7 @@ def installment_billed_twice(days):
 		groups = defaultdict(list)  # (student, installment): submitted invoices
 		# A Full Year invoice on the fee account is also a term bill: it must not count twice.
 		term_bills = [b for mine in bills.values() for b in mine if b.custom_installment_type in TERMS]
-		for invoice in term_bills + get_full_year_invoices(invoices):
+		for invoice in term_bills + get_full_year_invoices(invoices) + get_full_year_orders(year):
 			if invoice.docstatus == 1:
 				groups[(invoice.student, invoice.custom_installment_type)].append(invoice)
 
@@ -156,7 +160,7 @@ def installment_billed_twice(days):
 		branches = get_edu_branches({student for student, _installment in doubles})
 		for (student, installment), found in doubles.items():
 			latest = max(found, key=lambda i: (i.posting_date, i.creation, i.name))
-			problem = _("{0} {1} invoices of about the same amount: {2}.").format(
+			problem = _("{0} {1} bills of about the same amount: {2}.").format(
 				len(found), installment, ", ".join(sorted(invoice.name for invoice in found))
 			)
 			if installment in TERMS:
@@ -168,7 +172,7 @@ def installment_billed_twice(days):
 					).format(other)
 			rows.append(
 				row(
-					"Sales Invoice",
+					latest.get("doctype") or "Sales Invoice",
 					latest.name,
 					problem,
 					part=installment,
@@ -205,8 +209,8 @@ def get_submitted_by_type(year):
 	area=AREA,
 	severity="Medium",
 	roles=ROLES,
-	description="A student invoice that is still a draft after the waiting days.",
-	how_to_fix="Submit the invoice, or delete the draft.",
+	description="A student invoice or Full Year order that is still a draft after the waiting days.",
+	how_to_fix="Submit it, or delete the draft.",
 	days=7,
 )
 def draft_invoice(days):
@@ -224,14 +228,13 @@ def draft_invoice(days):
 		{"before": add_days(nowdate(), 1 - days)},
 		as_dict=True,
 	)
+	rows = get_draft_order_rows(days)
 	if not drafts:
-		return []
+		return rows
 
 	years = get_academic_years()
 	submitted = {}  # year: get_submitted_by_type(year)
 	branches = get_edu_branches({draft.student for draft in drafts})
-
-	rows = []
 	for draft in drafts:
 		made = getdate(draft.creation)
 		if draft.is_return:
@@ -264,6 +267,34 @@ def draft_invoice(days):
 			)
 		)
 	return rows
+
+
+def get_draft_order_rows(days):
+	"""BILL-22: a draft order is an offer that never reached the parents."""
+	drafts = frappe.get_all(
+		"Sales Order",
+		filters={
+			"docstatus": 0,
+			"custom_installment_type": FULL_YEAR,
+			"creation": ["<", add_days(nowdate(), 1 - days)],
+		},
+		fields=["name", "student", "company", "creation", "grand_total"],
+		order_by="name",
+	)
+	branches = get_edu_branches({draft.student for draft in drafts})
+	return [
+		row(
+			"Sales Order",
+			draft.name,
+			_("Draft since {0}.").format(formatdate(getdate(draft.creation))),
+			student=draft.student,
+			edu_branch=branches.get(draft.student),
+			company=draft.company,
+			amount=draft.grand_total,
+			since=getdate(draft.creation),
+		)
+		for draft in drafts
+	]
 
 
 def get_expected_type(invoice, structure_type):

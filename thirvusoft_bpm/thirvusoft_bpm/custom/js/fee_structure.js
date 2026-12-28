@@ -113,17 +113,17 @@ function load_distribution(frm, dialog, suggested) {
     },
     callback(r) {
       if (!r.message) return
-      const grid = dialog.fields_dict.distribution.grid
-      grid.docfields[0].hidden = fee_plan !== 'Term-Wise'
-      r.message.distribution.forEach((row, idx) => {
-        grid.add_new_row()
-        Object.assign(dialog.get_value('distribution')[idx], {
-          term: row.term,
-          due_date: row.due_date,
-          amount: row.amount,
-          installment_type: next_installment(suggested, idx),
-        })
-      })
+      const table = dialog.fields_dict.distribution
+      table.grid.docfields[0].hidden = fee_plan !== 'Term-Wise'
+      // Not with grid.add_new_row(): v16 adds nothing to a table with cannot_add_rows.
+      table.df.data = r.message.distribution.map((row, idx) => ({
+        idx: idx + 1,
+        __islocal: true,
+        term: row.term,
+        due_date: row.due_date,
+        amount: row.amount,
+        installment_type: next_installment(suggested, idx),
+      }))
       dialog.refresh()
     },
   })

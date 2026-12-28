@@ -12,6 +12,9 @@ import frappe
 from education.education.api import enroll_student
 from education.education.doctype.program_enrollment_tool.program_enrollment_tool import ProgramEnrollmentTool
 from frappe import _
+from frappe.utils import formatdate
+
+REJECTED = "TCR Closed"  # state of a Transfer Certificate Request in the approval workflow
 
 # Transport tab of the Program Enrollment form, in display order (custom/program_enrollment.json).
 TRANSPORT_LAYOUT = (
@@ -52,6 +55,38 @@ def get_exited_students(students, academic_year, program=None):
 	if program:
 		exited |= left([row for row in enrollments if row.program == program])
 	return exited
+
+
+def get_retained_seats(students):
+	"""{student: day until which the seat is kept} for students who left with a retained seat. A request that was
+	rejected keeps the tick and is submitted too, but then the student stays (ENR-04)."""
+	fields = ["admission_no as student", "custom_seat_retain_upto as until"]
+	# The field comes with the approval workflow, not with the DocType.
+	if frappe.db.has_column("Transfer Certificate Request", "workflow_state"):
+		fields.append("workflow_state")
+	rows = frappe.get_all(
+		"Transfer Certificate Request",
+		filters={
+			"admission_no": ["in", list(students)],
+			"docstatus": 1,
+			"custom_seat_retain_upto": ["is", "set"],
+		},
+		fields=fields,
+		order_by="custom_seat_retain_upto asc",
+	)
+	return {row.student: row.until for row in rows if row.get("workflow_state") != REJECTED}
+
+
+def stop_retained_seat(doc, method=None):
+	"""doc_events: Program Enrollment.validate (CLN-04, before a Client Script, which only the form knew)."""
+	until = get_retained_seats([doc.student]).get(doc.student)
+	if until:
+		frappe.throw(
+			_("{0} has left and the seat is retained until {1}, so there is no new enrollment.").format(
+				doc.student, formatdate(until)
+			),
+			title=_("Seat Retention"),
+		)
 
 
 def on_update_after_submit(doc, method=None):
@@ -153,6 +188,22 @@ class CustomEnrollment(ProgramEnrollmentTool):
 		)
 		# One row per student, from the latest enrollment.
 		result = list({row.student: row for row in rows if row.student not in inactive}.values())
+		# One of them in the list would stop the enrollment of the whole class.
+		retained = get_retained_seats([row.student for row in result])
+		if retained:
+			names = [
+				f"{row.student} {row.student_name}: {formatdate(retained[row.student])}"
+				for row in result
+				if row.student in retained
+			]
+			frappe.msgprint(
+				_("Not in the list, because they have left and their seat is retained until:")
+				+ "<br>"
+				+ "<br>".join(names),
+				title=_("Seat Retention"),
+				indicator="orange",
+			)
+		result = [row for row in result if row.student not in retained]
 		if not result:
 			frappe.throw(_("No students Found"))
 		return result

@@ -138,9 +138,6 @@ class TestAdmit(FrappeTestCase):
 	def test_admit(self):
 		self.make_number(41)
 		applicant = self.make_applicant()
-		customer = frappe.db.get_value("Customer", {"custom_student_applicant": applicant.name})
-		if not customer:  # the Server Script that makes it is switched off on this site
-			admit.ensure_customer(applicant)
 		journal = self.make_journal(applicant.name)
 		result = self.admit(applicant)
 
@@ -154,7 +151,7 @@ class TestAdmit(FrappeTestCase):
 		self.assertEqual([row.guardian for row in student.guardians], [applicant.guardians[0].guardian])
 		self.assertEqual([row.full_name for row in student.siblings], ["Adt Sibling"])
 		guardian = frappe.get_doc("Guardian", applicant.guardians[0].guardian)
-		self.assertEqual([row.student for row in guardian.ts_students], [student.name])
+		self.assertEqual([row.student for row in guardian.students], [student.name])
 
 		# One customer: the applicant's, with its entries
 		self.assertFalse(frappe.db.exists("Customer", applicant.name))
