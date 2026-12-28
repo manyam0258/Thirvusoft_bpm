@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.utils import getdate
+from frappe.workflow.doctype.workflow_action import workflow_action
 
 from thirvusoft_bpm.patches.v15_1 import remove_desk_scripts as scripts
 from thirvusoft_bpm.tests.fee_test_case import COMPANY, PROGRAM, FeeTestCase, get_or_create
@@ -25,6 +26,13 @@ class TestDeskScripts(FeeTestCase):
 		parent = frappe.db.get_value("Customer Group", {"is_group": 1})
 		for group in ("Student Applicant", "Student"):
 			get_or_create("Customer Group", {"customer_group_name": group}, {"parent_customer_group": parent})
+
+	def setUp(self):
+		super().setUp()
+		# The approval mail of a leaving request has a PDF, which needs a program the checks on GitHub do not have.
+		mail = patch.object(workflow_action, "send_workflow_action_email", autospec=True)
+		mail.start()
+		self.addCleanup(mail.stop)
 
 	# ------------------------------------------------------------ applicant and student
 

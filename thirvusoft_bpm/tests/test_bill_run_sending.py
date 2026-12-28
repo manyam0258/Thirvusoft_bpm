@@ -762,6 +762,15 @@ class TestBillRunSending(FrappeTestCase):
 		self.assertFalse(frappe.db.exists(ROW, {"bill_run": draft}))
 		self.assertRaises(frappe.ValidationError, frappe.delete_doc, RUN, sent)
 
+	def test_amount_check_works_with_older_and_newer_erpnext(self):
+		"""UPG-01: ERPNext after 15.65 passes the document to the check. Without it no request could be saved."""
+		invoice = frappe.get_doc("Sales Invoice", self.make_invoice(self.bala))
+		request = sending.build_payment_request(
+			{"dt": invoice.doctype, "dn": invoice.name, "party_type": "Customer", "party": invoice.customer}
+		)
+		request.validate_payment_request_amount()
+		request.validate_payment_request_amount(invoice)
+
 	def test_single_request_logs_no_false_failure(self):
 		"""BILL-26: each mail of a single request was logged as failed, because of a field that does not exist."""
 		invoice = frappe.get_doc("Sales Invoice", self.make_invoice(self.bala))

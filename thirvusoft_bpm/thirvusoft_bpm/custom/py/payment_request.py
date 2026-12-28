@@ -27,7 +27,7 @@ def is_for_full_year_order(request):
 
 # --- Custom class ---
 class CustomPaymentRequest(PaymentRequest):
-    def validate_payment_request_amount(self, *args):  # ERPNext v16 passes the document
+    def validate_payment_request_amount(self, *args):  # newer ERPNext passes the document
         if not is_for_full_year_order(self):  # there, previous dues come on top of the order
             super().validate_payment_request_amount(*args)
 
@@ -231,7 +231,7 @@ class CustomPaymentRequest(PaymentRequest):
 from erpnext.accounts.doctype.payment_request.payment_request import PaymentRequest
 
 def custom_validate_payment_request_amount(self, ref_doc=None):
-    # ERPNext v16 passes the document, v15 does not.
+    # Newer ERPNext (v15 after 15.65, v16) passes the document.
     ref_doc = ref_doc or frappe.get_doc(self.reference_doctype, self.reference_name)
     existing_payment_request_amount = flt(get_existing_payment_request_amount(ref_doc))
     if not hasattr(ref_doc, "order_type") or ref_doc.order_type != "Shopping Cart":
